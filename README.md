@@ -1,8 +1,74 @@
 # agent-team-cli
 
-[![CI](https://github.com/M1stake/agent-team-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/M1stake/agent-team-cli/actions/workflows/ci.yml)
+[![CI](https://github.com/Gary-Lin08/agent-team-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/Gary-Lin08/agent-team-cli/actions/workflows/ci.yml)
 
 多 Agent 并行 CLI 分屏工具，基于 [Cursor SDK](https://github.com/cursor/cursor) 驱动。用法类似 Cursor 的 `agent`：输入任务即可运行，支持 **Boss 流水线** 与 **Multitask 真并行** 两种模式。
+
+## Demo
+
+### Ink 分屏 TUI（默认）
+
+Boss 流水线按阶段派发多个 Agent，终端内实时分屏显示各角色输出：
+
+![Ink 分屏 TUI — Boss 流水线多面板实时输出](./docs/assets/demo-ink-tui.png)
+
+```bash
+agent-team "给项目加一个登录页"
+# 或 dry-run 体验（无需 API Key）
+agent-team "给项目加一个登录页" --dry-run
+```
+
+### 交互 REPL + 命令菜单
+
+进入 REPL 后输入 `/` 回车打开菜单，切换并行模式、tmux、workspace 等：
+
+![REPL 交互模式与斜杠命令菜单](./docs/assets/demo-repl-menu.png)
+
+```bash
+agent-team
+# agent-team [run] › /
+# 选择 /parallel、/tmux、/workspace ...
+# agent-team [mt] › 并行分析 backend 和 web 模块
+```
+
+### tmux 分屏
+
+每个 Agent 独立窗格，`tail -f` 实时跟踪日志（macOS 会自动弹出新 Terminal 窗口）：
+
+![tmux 分屏 — Multitask 多路 stream 并行](./docs/assets/demo-tmux-split.png)
+
+```bash
+agent-team -p --tmux "并行分析 backend、web、api 三个模块"
+# 手动 attach：tmux attach -t agent-team-xxxxxx
+```
+
+### 一行命令示例
+
+```bash
+# Boss 流水线（架构 → UI → 开发 → QA → 审查）
+agent-team "给项目加一个登录页"
+
+# Multitask 真并行
+agent-team -p "并行分析整个 monorepo"
+
+# 指定工作目录 + dry-run
+agent-team "分析项目结构" --workspace ./my-app --dry-run
+```
+
+<details>
+<summary>dry-run 终端输出示例（点击展开）</summary>
+
+```text
+[Boss] 收到任务: 给项目加一个登录页
+[Boss] 计划 5 个子任务: 默认流水线：架构 → 开发 → 测试+审查
+[Boss] 并行执行 2 个任务: task-architect, task-ui
+[task-architect] [模拟] 架构师 正在处理...
+[task-ui]       [模拟] UI设计师 正在处理...
+[task-dev]      [模拟] 开发工程师 正在处理...
+[Boss] 汇总结果中...
+```
+
+</details>
 
 ## 特性
 
@@ -19,7 +85,7 @@
 ### 1. 克隆并安装
 
 ```bash
-git clone https://github.com/M1stake/agent-team-cli.git
+git clone https://github.com/Gary-Lin08/agent-team-cli.git
 cd agent-team-cli
 npm install
 npm run build
@@ -126,8 +192,8 @@ agent-team run "q"
 
 ```bash
 agent-team
-# › /                    ← 打开命令菜单
-# › 给项目加登录页        ← 直接输入任务
+# › /                    ← 输入 / 回车打开命令菜单
+# › 给项目加登录页        ← 直接输入任务后回车
 ```
 
 REPL 内 `/` 命令：
