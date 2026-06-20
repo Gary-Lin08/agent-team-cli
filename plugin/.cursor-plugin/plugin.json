@@ -1,0 +1,23 @@
+{
+  "name": "agent-team",
+  "version": "1.0.0",
+  "description": "五角色 Boss 流水线 + Multitask 真并行，通过 agent-team CLI 编排多 Agent 协作",
+  "author": {
+    "name": "M1stake",
+    "url": "https://github.com/M1stake"
+  },
+  "homepage": "https://github.com/M1stake/agent-team-cli#readme",
+  "repository": "https://github.com/M1stake/agent-team-cli",
+  "license": "MIT",
+  "keywords": [
+    "multi-agent",
+    "cursor",
+    "boss-pipeline",
+    "parallel",
+    "agent-team"
+  ],
+  "skills": "./skills/",
+  "commands": "./commands/",
+  "agents": "./agents/",
+  "mcpServers": "./.mcp.json"
+}

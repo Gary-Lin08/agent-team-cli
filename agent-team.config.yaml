@@ -1,0 +1,28 @@
+workers:
+  maxConcurrent: 3
+  defaultModel: composer-2.5
+
+roles:
+  enabled:
+    - architect
+    - ui-designer
+    - developer
+    - qa
+    - reviewer
+
+ui:
+  mode: ink
+  refreshMs: 100
+  logLines: 30
+
+runtime:
+  cwd: "."
+  settingSources: []
+
+multitask:
+  maxStreams: 6
+  defaultParallel: 1
+  staggerMs: 2000
+  cooldownMs: 3000
+  workerMode: prompt
+  maxRetries: 1

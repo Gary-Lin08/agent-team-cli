@@ -1,0 +1,415 @@
+import { Agent, CursorAgentError } from "@cursor/sdk";
+import type { AppConfig } from "../config.js";
+import { getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
+import type { EventBus } from "../events/bus.js";
+import { runWorkerViaSdk } from "../workers/runner.js";
+import { sleep } from "../lib/sleep.js";
+import { resolveMultitaskWorkerMode } from "./concurrency.js";
+import type { WorkerTask } from "../boss/task-schema.js";
+import {
+  buildDefaultMultitaskPlan,
+  parseMultitaskPlan,
+  type MultitaskPlan,
+  type StreamResult,
+} from "./schema.js";
+
+export interface MultitaskOptions {
+  goal: string;
+  config: AppConfig;
+  workspace: string;
+  bus: EventBus;
+  dryRun?: boolean;
+  maxConcurrent?: number;
+  maxStreams?: number;
+}
+
+const COORDINATOR_PANEL_ID = "multitask-coordinator";
+
+export class MultitaskCoordinator {
+  private results = new Map<string, StreamResult>();
+
+  async run(options: MultitaskOptions): Promise<string> {
+    const { goal, config, workspace, bus, dryRun } = options;
+    const apiKey = getApiKey();
+    const maxConcurrent =
+      options.maxConcurrent ?? config.workers.maxConcurrent;
+    const maxStreams = options.maxStreams ?? config.multitask?.maxStreams ?? 6;
+
+    this.initCoordinatorPanel(bus, goal);
+
+    bus.emitEvent({
+      type: "coordinator:status",
+      message: "分析目标，规划并行工作流...",
+    });
+    bus.emitEvent({ type: "coordinator:log", line: `Goal: ${goal}` });
+
+    let plan: MultitaskPlan;
+    if (dryRun || !apiKey) {
+      plan = buildDefaultMultitaskPlan(goal, maxStreams);
+      bus.emitEvent({
+        type: "coordinator:log",
+        line: `[dry-run] 默认并行计划: ${plan.strategy}`,
+      });
+    } else {
+      plan = await this.planWithCoordinator(
+        goal,
+        config,
+        workspace,
+        apiKey,
+        bus,
+        maxStreams,
+      );
+    }
+
+    const enabledRoles = new Set(config.roles.enabled);
+    plan.streams = plan.streams
+      .filter((s) => enabledRoles.has(s.role))
+      .slice(0, maxStreams);
+
+    bus.emitEvent({
+      type: "coordinator:log",
+      line: `策略: ${plan.strategy} | ${plan.streams.length} 条并行 stream`,
+    });
+    bus.emitEvent({
+      type: "coordinator:status",
+      message: `扇出 ${plan.streams.length} 路并行`,
+    });
+
+    for (const stream of plan.streams) {
+      bus.emitEvent({
+        type: "panel:upsert",
+        panel: {
+          id: stream.id,
+          role: stream.role,
+          label: `${stream.title}`,
+          status: "waiting",
+          lines: [],
+          taskId: stream.id,
+        },
+      });
+    }
+
+    const total = plan.streams.length;
+    bus.emitEvent({ type: "progress", completed: 0, total });
+
+    bus.emitEvent({
+      type: "coordinator:status",
+      message:
+        maxConcurrent <= 1
+          ? "串行启动 stream（SDK 稳定模式）..."
+          : "启动 stream...",
+    });
+    bus.emitEvent({
+      type: "coordinator:log",
+      line: `模式: worker=${resolveMultitaskWorkerMode(config)}, 并发=${maxConcurrent}, streams=${plan.streams.length}`,
+    });
+
+    await this.runAllParallel(plan.streams, {
+      config,
+      workspace,
+      bus,
+      apiKey,
+      dryRun,
+      maxConcurrent,
+    });
+
+    bus.emitEvent({ type: "progress", completed: total, total });
+    bus.emitEvent({
+      type: "coordinator:status",
+      message: "汇总各 stream 结果...",
+    });
+
+    const summary = await this.summarize(
+      goal,
+      plan,
+      config,
+      workspace,
+      apiKey,
+      bus,
+      dryRun,
+    );
+
+    bus.emitEvent({ type: "done", summary });
+    bus.emitEvent({
+      type: "coordinator:status",
+      message: "完成",
+    });
+    return summary;
+  }
+
+  private initCoordinatorPanel(bus: EventBus, goal: string): void {
+    bus.emitEvent({
+      type: "panel:upsert",
+      panel: {
+        id: COORDINATOR_PANEL_ID,
+        role: "multitask-coordinator",
+        label: "多任务协调员",
+        status: "running",
+        lines: [`Goal: ${goal.slice(0, 80)}`],
+      },
+    });
+  }
+
+  private async planWithCoordinator(
+    goal: string,
+    config: AppConfig,
+    workspace: string,
+    apiKey: string,
+    bus: EventBus,
+    maxStreams: number,
+  ): Promise<MultitaskPlan> {
+    const prompt = `${loadRolePrompt("multitask-coordinator")}
+
+用户 Goal：${goal}
+
+最多拆成 ${maxStreams} 条并行 stream。请输出 JSON 代码块。`;
+
+    try {
+      const result = await Agent.prompt(prompt, {
+        apiKey,
+        model: { id: config.workers.defaultModel },
+        local: {
+          cwd: workspace,
+          settingSources: config.runtime.settingSources as never[],
+        },
+      });
+
+      const text =
+        typeof result.result === "string"
+          ? result.result
+          : JSON.stringify(result.result);
+
+      bus.emitEvent({
+        type: "coordinator:log",
+        line: "协调员已完成并行规划",
+      });
+
+      for (const line of text.split("\n").slice(0, 5)) {
+        if (line.trim()) {
+          bus.emitEvent({
+            type: "panel:append",
+            id: COORDINATOR_PANEL_ID,
+            line: line.slice(0, 100),
+          });
+        }
+      }
+
+      const plan = parseMultitaskPlan(text);
+      if (plan) return plan;
+
+      bus.emitEvent({
+        type: "coordinator:log",
+        line: "协调员输出无法解析，使用默认并行计划",
+      });
+      return buildDefaultMultitaskPlan(goal, maxStreams);
+    } catch (err) {
+      const msg =
+        err instanceof CursorAgentError
+          ? `协调员启动失败: ${err.message}`
+          : `规划失败: ${err instanceof Error ? err.message : String(err)}`;
+      bus.emitEvent({ type: "coordinator:log", line: msg });
+      return buildDefaultMultitaskPlan(goal, maxStreams);
+    }
+  }
+
+  private async runAllParallel(
+    streams: MultitaskPlan["streams"],
+    ctx: {
+      config: AppConfig;
+      workspace: string;
+      bus: EventBus;
+      apiKey?: string;
+      dryRun?: boolean;
+      maxConcurrent: number;
+    },
+  ): Promise<void> {
+    const { maxConcurrent, config } = ctx;
+    const queue = [...streams];
+    const running: Promise<void>[] = [];
+    let completed = 0;
+    const total = streams.length;
+    const staggerMs = config.multitask?.staggerMs ?? 2000;
+    const cooldownMs = config.multitask?.cooldownMs ?? 3000;
+    const maxRetries = config.multitask?.maxRetries ?? 1;
+    const workerMode = resolveMultitaskWorkerMode(config);
+    let lastLaunchAt = 0;
+
+    const waitStagger = async () => {
+      if (staggerMs <= 0) return;
+      const now = Date.now();
+      const waitFor = Math.max(0, lastLaunchAt + staggerMs - now);
+      if (waitFor > 0) await sleep(waitFor);
+      lastLaunchAt = Date.now();
+    };
+
+    const runOne = async (stream: MultitaskPlan["streams"][0]) => {
+      await waitStagger();
+
+      const workerTask: WorkerTask = {
+        id: stream.id,
+        role: stream.role,
+        prompt: stream.prompt,
+        dependsOn: [],
+      };
+
+      ctx.bus.emitEvent({
+        type: "coordinator:log",
+        line: `→ 启动 ${stream.id} (${ROLE_LABELS[stream.role]})`,
+      });
+
+      let result;
+      try {
+        result = await runWorkerViaSdk(workerTask, {
+          config: ctx.config,
+          workspace: ctx.workspace,
+          bus: ctx.bus,
+          apiKey: ctx.apiKey,
+          dryRun: ctx.dryRun,
+          priorResults: new Map(),
+          workerMode,
+          maxRetries,
+          cooldownMs,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : String(err);
+        ctx.bus.emitEvent({
+          type: "panel:status",
+          id: stream.id,
+          status: "error",
+        });
+        ctx.bus.emitEvent({
+          type: "panel:append",
+          id: stream.id,
+          line: `[错误] ${msg}`,
+        });
+        result = {
+          taskId: stream.id,
+          role: stream.role,
+          status: "error" as const,
+          output: msg,
+        };
+      }
+
+      if (cooldownMs > 0 && !ctx.dryRun && ctx.apiKey) {
+        ctx.bus.emitEvent({
+          type: "coordinator:log",
+          line: `冷却 ${cooldownMs}ms 后启动下一路...`,
+        });
+        await sleep(cooldownMs);
+      }
+
+      this.results.set(stream.id, {
+        streamId: stream.id,
+        title: stream.title,
+        role: stream.role,
+        status: result.status,
+        output: result.output,
+      });
+
+      completed++;
+      ctx.bus.emitEvent({ type: "progress", completed, total });
+      ctx.bus.emitEvent({
+        type: "coordinator:log",
+        line: `✓ ${stream.id} ${result.status === "finished" ? "完成" : "失败"}`,
+      });
+    };
+
+    while (queue.length > 0 || running.length > 0) {
+      while (queue.length > 0 && running.length < maxConcurrent) {
+        const stream = queue.shift()!;
+        const p = runOne(stream).finally(() => {
+          const idx = running.indexOf(p);
+          if (idx >= 0) running.splice(idx, 1);
+        });
+        running.push(p);
+      }
+      if (running.length > 0) await Promise.race(running);
+    }
+    await Promise.all(running);
+  }
+
+  private async summarize(
+    goal: string,
+    plan: MultitaskPlan,
+    config: AppConfig,
+    workspace: string,
+    apiKey: string | undefined,
+    bus: EventBus,
+    dryRun?: boolean,
+  ): Promise<string> {
+    const parts = [...this.results.entries()]
+      .map(
+        ([id, r]) =>
+          `### ${id} (${r.title} / ${ROLE_LABELS[r.role]}) — ${r.status}\n${r.output.slice(0, 500)}`,
+      )
+      .join("\n\n");
+
+    bus.emitEvent({
+      type: "panel:append",
+      id: COORDINATOR_PANEL_ID,
+      line: "正在汇总...",
+    });
+
+    if (dryRun || !apiKey) {
+      const summary = `## Multitask 完成（dry-run）\n\nGoal: ${goal}\n策略: ${plan.strategy}\n\n各 stream 产出:\n${parts}`;
+      bus.emitEvent({
+        type: "coordinator:log",
+        line: summary.split("\n")[0] ?? "",
+      });
+      bus.emitEvent({
+        type: "panel:status",
+        id: COORDINATOR_PANEL_ID,
+        status: "done",
+      });
+      return summary;
+    }
+
+    const summarizePrompt = `${loadRolePrompt("multitask-coordinator")}
+
+用户 Goal：${goal}
+并行策略：${plan.strategy}
+
+所有 stream 已完成：
+
+${parts}
+
+请用中文输出最终汇总报告（不需要 JSON）。`;
+
+    try {
+      const result = await Agent.prompt(summarizePrompt, {
+        apiKey,
+        model: { id: config.workers.defaultModel },
+        local: {
+          cwd: workspace,
+          settingSources: config.runtime.settingSources as never[],
+        },
+      });
+      const summary =
+        typeof result.result === "string"
+          ? result.result
+          : JSON.stringify(result.result);
+      bus.emitEvent({
+        type: "coordinator:log",
+        line: "协调员已输出最终汇总",
+      });
+      bus.emitEvent({
+        type: "panel:status",
+        id: COORDINATOR_PANEL_ID,
+        status: "done",
+      });
+      return summary;
+    } catch {
+      bus.emitEvent({
+        type: "panel:status",
+        id: COORDINATOR_PANEL_ID,
+        status: "done",
+      });
+      return `## Multitask 完成\n\nGoal: ${goal}\n\n${parts}`;
+    }
+  }
+
+  getResults(): Map<string, StreamResult> {
+    return this.results;
+  }
+}

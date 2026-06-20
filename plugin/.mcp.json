@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "agent-team": {
+      "command": "agent-team",
+      "args": ["mcp"],
+      "env": {}
+    }
+  }
+}

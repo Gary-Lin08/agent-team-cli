@@ -1,0 +1,75 @@
+import { describe, it, before } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const cli = join(root, "dist/cli.js");
+
+function run(args: string[], timeoutMs = 120_000): string {
+  return execFileSync(process.execPath, [cli, ...args], {
+    cwd: root,
+    encoding: "utf-8",
+    timeout: timeoutMs,
+    env: { ...process.env, CURSOR_API_KEY: "" },
+  });
+}
+
+describe("CLI E2E", () => {
+  before(() => {
+    execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
+  });
+
+  it("T1-1: doctor 可运行", () => {
+    let code = 0;
+    try {
+      run(["doctor"]);
+    } catch (e: unknown) {
+      const err = e as { status?: number };
+      code = err.status ?? 1;
+    }
+    assert.ok(code === 0 || code === 1, "doctor should exit 0 or 1");
+  });
+
+  it("T1-2: roles list 含 multitask-coordinator", () => {
+    const out = run(["roles", "list"]);
+    assert.match(out, /multitask-coordinator/);
+    assert.match(out, /architect/);
+  });
+
+  it("T2-1: run --dry-run 流水线完成", () => {
+    const out = run(["run", "测试流水线", "--dry-run", "--workers", "2"]);
+    assert.match(out, /Boss|dry-run|完成/);
+    assert.match(out, /task-architect|架构师/);
+  });
+
+  it("T3-1: multitask --dry-run 并行完成", () => {
+    const out = run([
+      "multitask",
+      "并行分析项目",
+      "--dry-run",
+      "--workers",
+      "3",
+    ]);
+    assert.match(out, /Multitask|协调员|stream-/);
+  });
+
+  it("T2-2: 默认命令省略 run", () => {
+    const out = run(["测试默认命令", "--dry-run"]);
+    assert.match(out, /Boss|dry-run/);
+  });
+
+  it("T2-4: 拒绝无效任务 q（exit 2）", () => {
+    let code = 0;
+    try {
+      run(["run", "q"]);
+    } catch (e: unknown) {
+      const err = e as { status?: number; stderr?: string; stdout?: string };
+      code = err.status ?? 1;
+      const out = `${err.stdout ?? ""}${err.stderr ?? ""}`;
+      assert.match(out, /任务描述过短或无效/);
+    }
+    assert.equal(code, 2);
+  });
+});

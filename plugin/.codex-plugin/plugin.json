@@ -1,0 +1,39 @@
+{
+  "name": "agent-team",
+  "version": "1.0.0",
+  "description": "五角色 Boss 流水线 + Multitask 真并行，通过 agent-team CLI 编排多 Agent 协作",
+  "author": {
+    "name": "M1stake",
+    "url": "https://github.com/M1stake"
+  },
+  "homepage": "https://github.com/M1stake/agent-team-cli",
+  "repository": "https://github.com/M1stake/agent-team-cli",
+  "license": "MIT",
+  "keywords": [
+    "multi-agent",
+    "codex",
+    "boss-pipeline",
+    "parallel",
+    "agent-team",
+    "cursor-sdk"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Agent Team",
+    "shortDescription": "Boss 流水线与 Multitask 并行多 Agent 编排",
+    "longDescription": "用 agent-team CLI 驱动架构师→UI→开发→QA→审查五角色流水线，或启动 Multitask 协调员真并行分析/实现。适合 Cursor、Claude Code、Codex 等 CLI 宿主通过 Skill 或 MCP 调用。",
+    "developerName": "M1stake",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/M1stake/agent-team-cli",
+    "privacyPolicyURL": "https://github.com/M1stake/agent-team-cli/blob/main/LICENSE",
+    "termsOfServiceURL": "https://github.com/M1stake/agent-team-cli/blob/main/LICENSE",
+    "defaultPrompt": [
+      "用 Boss 流水线实现这个功能",
+      "并行分析这个项目的架构",
+      "跑 agent-team doctor 检查环境"
+    ],
+    "brandColor": "#6366F1"
+  }
+}
