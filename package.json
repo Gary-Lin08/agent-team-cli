@@ -38,16 +38,16 @@
     "tmux",
     "tui"
   ],
-  "author": "M1stake",
+  "author": "Gary-Lin08",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/M1stake/agent-team-cli.git"
+    "url": "git+https://github.com/Gary-Lin08/agent-team-cli.git"
   },
   "bugs": {
-    "url": "https://github.com/M1stake/agent-team-cli/issues"
+    "url": "https://github.com/Gary-Lin08/agent-team-cli/issues"
   },
-  "homepage": "https://github.com/M1stake/agent-team-cli#readme",
+  "homepage": "https://github.com/Gary-Lin08/agent-team-cli#readme",
   "engines": {
     "node": ">=22.13.0"
   },
