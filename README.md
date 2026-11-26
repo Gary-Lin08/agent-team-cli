@@ -1,20 +1,13 @@
-<p align="center">
-  <img src="docs/assets/banner.svg" width="100%" alt="agent-team-cli" />
-</p>
+# agent-team-cli
 
-<p align="center">
-  <a href="https://github.com/Gary-Lin08/agent-team-cli/actions/workflows/ci.yml"><img src="https://github.com/Gary-Lin08/agent-team-cli/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <img src="docs/assets/badges/typescript-3178c6.svg" />
-  <img src="docs/assets/badges/node-e2-89-a522-13-339933.svg" />
-  <img src="docs/assets/badges/ui-ink-c2-b7-tmux-a78bfa.svg" />
-  <img src="docs/assets/badges/license-mit-34d399.svg" />
-</p>
+<a href="https://github.com/Gary-Lin08/agent-team-cli/actions/workflows/ci.yml"><img src="https://github.com/Gary-Lin08/agent-team-cli/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> &nbsp;<sub>TypeScript · Node ≥ 22.13 · Ink / tmux · MIT</sub>
 
 A multi-agent, split-screen CLI powered by the [Cursor SDK](https://github.com/cursor/cursor). It works like Cursor's `agent`: type a task and it runs. There are two modes, a **Boss pipeline** (architect, then UI, then developer, then QA, then reviewer) and **Multitask**, which runs streams truly in parallel. Every agent streams live into its own pane.
 
-<p align="center">
-  <img src="docs/assets/architecture.svg" width="100%" alt="Architecture: routeTask splits into Boss pipeline and Multitask fan-out, both stream into an EventBus" />
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.svg">
+  <img src="docs/assets/agents-light.svg" width="100%" alt="Architecture: routeTask splits into the Boss pipeline and a Multitask fan-out; both stream into an EventBus">
+</picture>
 
 ## Demo
 
