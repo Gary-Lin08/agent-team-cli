@@ -5,8 +5,8 @@
 A multi-agent, split-screen CLI powered by the [Cursor SDK](https://github.com/cursor/cursor). It works like Cursor's `agent`: type a task and it runs. There are two modes, a **Boss pipeline** (architect, then UI, then developer, then QA, then reviewer) and **Multitask**, which runs streams truly in parallel. Every agent streams live into its own pane.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.svg">
-  <img src="docs/assets/agents-light.svg" width="100%" alt="Architecture: routeTask splits into the Boss pipeline and a Multitask fan-out; both stream into an EventBus">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.r2.svg">
+  <img src="docs/assets/agents-light.r2.svg" width="100%" alt="Architecture: routeTask splits into the Boss pipeline and a Multitask fan-out; both stream into an EventBus">
 </picture>
 
 <sub><b>Figure 1.</b> <i>One prompt, many agents, one screen.</i> The Boss pipeline handles feature work; Multitask fans out across a repository. Both stream into one event bus.</sub>
