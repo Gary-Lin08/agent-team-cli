@@ -9,6 +9,9 @@ A multi-agent, split-screen CLI powered by the [Cursor SDK](https://github.com/c
   <img src="docs/assets/agents-light.svg" width="100%" alt="Architecture: routeTask splits into the Boss pipeline and a Multitask fan-out; both stream into an EventBus">
 </picture>
 
+<sub><b>Figure 1.</b> <i>One prompt, many agents, one screen.</i> The Boss pipeline handles feature work; Multitask fans out across a repository. Both stream into one event bus.</sub>
+
+
 ## Demo
 
 ### Ink split-pane TUI (default)
