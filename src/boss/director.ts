@@ -7,8 +7,8 @@ import { validateUserTask } from "../validation/task-validator.js";
 import { requirePositiveInteger } from "../lib/positive-integer.js";
 import {
   buildDefaultPlan,
+  enabledTaskBatches,
   parseTaskPlan,
-  topologicalBatches,
   type TaskPlan,
   type TaskResult,
   type WorkerTask,
@@ -26,14 +26,18 @@ export interface DirectorOptions {
 export class Director {
   private results = new Map<string, TaskResult>();
 
+  constructor(private readonly runWorker = runWorkerViaSdk) {}
+
   async run(options: DirectorOptions): Promise<string> {
     const { userTask, config, workspace, bus, dryRun } = options;
+    const results = new Map<string, TaskResult>();
+    this.results = results;
     const validation = validateUserTask(userTask);
     if (!validation.ok) {
       const msg = `任务无效（${validation.reason}），已拒绝派发`;
       bus.emitEvent({ type: "boss:status", message: msg });
       bus.emitEvent({ type: "boss:log", line: msg });
-      bus.emitEvent({ type: "done", summary: msg });
+      bus.emitEvent({ type: "done", summary: msg, outcome: "failed" });
       return msg;
     }
 
@@ -59,9 +63,7 @@ export class Director {
 
     const enabledRoles = new Set(config.roles.enabled);
     const enabledTasks = plan.tasks.filter((task) => enabledRoles.has(task.role));
-    const batches = topologicalBatches(plan.tasks)
-      .map((batch) => batch.filter((task) => enabledRoles.has(task.role)))
-      .filter((batch) => batch.length > 0);
+    const batches = enabledTaskBatches(plan.tasks, enabledRoles);
 
     bus.emitEvent({
       type: "boss:log",
@@ -101,26 +103,29 @@ export class Director {
         apiKey,
         dryRun,
         maxConcurrent,
+        results,
+        onSettled: () => {
+          completed++;
+          bus.emitEvent({ type: "progress", completed, total });
+        },
       });
-
-      for (const task of batch) {
-        completed++;
-        bus.emitEvent({ type: "progress", completed, total });
-      }
     }
 
     bus.emitEvent({ type: "boss:status", message: "汇总结果中..." });
+    const failed = total === 0 || [...results.values()].some((r) => r.status !== "finished");
     const summary = await this.summarize(
       userTask,
       config,
       workspace,
       apiKey,
       bus,
+      results,
+      failed,
       dryRun,
     );
 
-    bus.emitEvent({ type: "done", summary });
-    bus.emitEvent({ type: "boss:status", message: "完成" });
+    bus.emitEvent({ type: "boss:status", message: failed ? "失败" : "完成" });
+    bus.emitEvent({ type: "done", summary, outcome: failed ? "failed" : "succeeded" });
     return summary;
   }
 
@@ -182,6 +187,8 @@ export class Director {
       apiKey?: string;
       dryRun?: boolean;
       maxConcurrent: number;
+      results: Map<string, TaskResult>;
+      onSettled: () => void;
     },
   ): Promise<void> {
     const { maxConcurrent } = ctx;
@@ -189,15 +196,23 @@ export class Director {
     const running: Promise<void>[] = [];
 
     const runOne = async (task: WorkerTask): Promise<void> => {
+      const unavailable = task.dependsOn.filter((id) => ctx.results.get(id)?.status !== "finished");
+      if (unavailable.length > 0) {
+        const output = `前置任务未成功: ${unavailable.join(", ")}`;
+        ctx.results.set(task.id, { taskId: task.id, role: task.role, status: "blocked", output });
+        ctx.bus.emitEvent({ type: "panel:status", id: task.id, status: "blocked" });
+        ctx.bus.emitEvent({ type: "panel:append", id: task.id, line: output });
+        return;
+      }
       let result;
       try {
-        result = await runWorkerViaSdk(task, {
+        result = await this.runWorker(task, {
           config: ctx.config,
           workspace: ctx.workspace,
           bus: ctx.bus,
           apiKey: ctx.apiKey,
           dryRun: ctx.dryRun,
-          priorResults: this.results,
+          priorResults: ctx.results,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -218,13 +233,13 @@ export class Director {
           output: msg,
         };
       }
-      this.results.set(task.id, result);
+      ctx.results.set(task.id, result);
     };
 
     while (queue.length > 0 || running.length > 0) {
       while (queue.length > 0 && running.length < maxConcurrent) {
         const task = queue.shift()!;
-        const p = runOne(task).finally(() => {
+        const p = runOne(task).then(ctx.onSettled).finally(() => {
           const idx = running.indexOf(p);
           if (idx >= 0) running.splice(idx, 1);
         });
@@ -232,7 +247,6 @@ export class Director {
       }
       if (running.length > 0) await Promise.race(running);
     }
-    await Promise.all(running);
   }
 
   private async summarize(
@@ -241,14 +255,20 @@ export class Director {
     workspace: string,
     apiKey: string | undefined,
     bus: EventBus,
+    results: Map<string, TaskResult>,
+    failed: boolean,
     dryRun?: boolean,
   ): Promise<string> {
-    const parts = [...this.results.entries()]
+    const parts = [...results.entries()]
       .map(
         ([id, r]) =>
           `### ${id} (${ROLE_LABELS[r.role]}) — ${r.status}\n${r.output.slice(0, 500)}`,
       )
       .join("\n\n");
+
+    if (failed) {
+      return `## 任务失败\n\n${parts || "没有可执行的子任务，请检查已启用角色。"}`;
+    }
 
     if (dryRun || !apiKey) {
       const summary = `## 任务完成（dry-run）\n\n用户需求: ${userTask}\n\n各角色产出:\n${parts}`;

@@ -31,6 +31,8 @@ export class MultitaskCoordinator {
 
   async run(options: MultitaskOptions): Promise<string> {
     const { goal, config, workspace, bus, dryRun } = options;
+    const results = new Map<string, StreamResult>();
+    this.results = results;
     const apiKey = getApiKey();
     const maxConcurrent = requirePositiveInteger(
       options.maxConcurrent ?? config.workers.maxConcurrent,
@@ -117,6 +119,7 @@ export class MultitaskCoordinator {
       apiKey,
       dryRun,
       maxConcurrent,
+      results,
     });
 
     bus.emitEvent({ type: "progress", completed: total, total });
@@ -125,6 +128,7 @@ export class MultitaskCoordinator {
       message: "汇总各 stream 结果...",
     });
 
+    const failed = total === 0 || [...results.values()].some((r) => r.status === "error");
     const summary = await this.summarize(
       goal,
       plan,
@@ -132,14 +136,16 @@ export class MultitaskCoordinator {
       workspace,
       apiKey,
       bus,
+      results,
+      failed,
       dryRun,
     );
 
-    bus.emitEvent({ type: "done", summary });
     bus.emitEvent({
       type: "coordinator:status",
-      message: "完成",
+      message: failed ? "失败" : "完成",
     });
+    bus.emitEvent({ type: "done", summary, outcome: failed ? "failed" : "succeeded" });
     return summary;
   }
 
@@ -227,6 +233,7 @@ export class MultitaskCoordinator {
       apiKey?: string;
       dryRun?: boolean;
       maxConcurrent: number;
+      results: Map<string, StreamResult>;
     },
   ): Promise<void> {
     const { maxConcurrent, config } = ctx;
@@ -309,7 +316,7 @@ export class MultitaskCoordinator {
         await sleep(cooldownMs);
       }
 
-      this.results.set(stream.id, {
+      ctx.results.set(stream.id, {
         streamId: stream.id,
         title: stream.title,
         role: stream.role,
@@ -346,9 +353,11 @@ export class MultitaskCoordinator {
     workspace: string,
     apiKey: string | undefined,
     bus: EventBus,
+    results: Map<string, StreamResult>,
+    failed: boolean,
     dryRun?: boolean,
   ): Promise<string> {
-    const parts = [...this.results.entries()]
+    const parts = [...results.entries()]
       .map(
         ([id, r]) =>
           `### ${id} (${r.title} / ${ROLE_LABELS[r.role]}) — ${r.status}\n${r.output.slice(0, 500)}`,
@@ -360,6 +369,11 @@ export class MultitaskCoordinator {
       id: COORDINATOR_PANEL_ID,
       line: "正在汇总...",
     });
+
+    if (failed) {
+      bus.emitEvent({ type: "panel:status", id: COORDINATOR_PANEL_ID, status: "error" });
+      return `## Multitask 失败\n\n${parts || "没有可执行的 stream，请检查已启用角色。"}`;
+    }
 
     if (dryRun || !apiKey) {
       const summary = `## Multitask 完成（dry-run）\n\nGoal: ${goal}\n策略: ${plan.strategy}\n\n各 stream 产出:\n${parts}`;

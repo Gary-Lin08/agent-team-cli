@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const cli = join(root, "dist/cli.js");
@@ -67,6 +69,33 @@ describe("CLI E2E", () => {
           return true;
         },
       );
+    }
+  });
+
+  it("没有可执行角色时 Boss 和 Multitask 返回失败", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-team-test-"));
+    const configPath = join(dir, "config.yaml");
+    writeFileSync(configPath, `
+workers: { maxConcurrent: 2, defaultModel: composer-2.5 }
+roles: { enabled: [] }
+ui: { mode: ink, refreshMs: 100, logLines: 10 }
+runtime: { cwd: '.', settingSources: [] }
+`);
+    try {
+      for (const mode of ["run", "multitask"]) {
+        assert.throws(
+          () => run([mode, "测试空角色配置", "--dry-run", "--config", configPath]),
+          (err: unknown) => {
+            const failure = err as { status: number; stdout: string };
+            assert.equal(failure.status, 1);
+            assert.match(failure.stdout, /没有可执行/);
+            return true;
+          },
+        );
+      }
+    } finally {
+      rmSync(configPath, { force: true });
+      rmdirSync(dir);
     }
   });
 

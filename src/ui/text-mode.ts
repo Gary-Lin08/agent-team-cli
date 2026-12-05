@@ -44,7 +44,7 @@ export function attachTextMode(
         console.log(`[进度] ${event.completed}/${event.total}`);
         break;
       case "done":
-        console.log(`\n========== 完成 ==========\n${event.summary}\n`);
+        console.log(`\n========== ${event.outcome === "failed" ? "失败" : "完成"} ==========\n${event.summary}\n`);
         break;
       case "error":
         console.error(`[错误] ${event.message}`);

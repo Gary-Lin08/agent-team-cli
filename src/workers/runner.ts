@@ -9,6 +9,8 @@ import {
   type WorkerTask,
 } from "../boss/task-schema.js";
 
+type WorkerResult = TaskResult & { status: "finished" | "error" };
+
 export interface RunnerOptions {
   config: AppConfig;
   workspace: string;
@@ -25,7 +27,7 @@ export interface RunnerOptions {
 export async function runWorkerViaSdk(
   task: WorkerTask,
   options: RunnerOptions,
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const {
     config,
     workspace,
@@ -55,7 +57,7 @@ export async function runWorkerViaSdk(
   }
 
   const attempts = maxRetries + 1;
-  let lastResult: TaskResult | undefined;
+  let lastResult: WorkerResult | undefined;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (attempt > 1) {
@@ -92,7 +94,7 @@ async function runWorkerViaPrompt(
     bus: EventBus;
     panelId: string;
   },
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const { task: workerTask, config, workspace, apiKey, bus, panelId } = {
     task,
     ...ctx,
@@ -165,7 +167,7 @@ async function runWorkerViaAgent(
     bus: EventBus;
     panelId: string;
   },
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const { config, workspace, apiKey, bus, panelId } = ctx;
 
   try {
@@ -231,7 +233,7 @@ async function simulateWorker(
   task: WorkerTask,
   bus: EventBus,
   panelId: string,
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const lines = [
     `[模拟] ${ROLE_LABELS[task.role]} 正在处理...`,
     `任务 ID: ${task.id}`,

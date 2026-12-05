@@ -3,7 +3,7 @@ import { render } from "ink";
 import React from "react";
 import type { AppConfig, UiMode } from "../config.js";
 import { getApiKey } from "../config.js";
-import { EventBus } from "../events/bus.js";
+import { EventBus, type RunOutcome } from "../events/bus.js";
 import { Director } from "../boss/director.js";
 import { MultitaskCoordinator } from "../multitask/coordinator.js";
 import { App } from "../ui/App.js";
@@ -20,7 +20,7 @@ export interface RunOptions {
   dryRun: boolean;
 }
 
-export async function executeRun(opts: RunOptions): Promise<void> {
+export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
   const { task, config, workspace, maxConcurrent, mode, dryRun } = opts;
 
   if (!getApiKey() && !dryRun) {
@@ -45,18 +45,16 @@ export async function executeRun(opts: RunOptions): Promise<void> {
       dryRun,
       maxConcurrent,
     });
-    console.log(chalk.green("\n完成!\n"));
     console.log(summary.slice(0, 1000));
-    return;
+    return bus.getOutcome();
   }
 
-  let summary = "";
   const director = new Director();
 
   if (!isInteractiveTTY()) {
     const detach = attachTextMode(bus);
     try {
-      summary = await director.run({
+      await director.run({
         userTask: task,
         config,
         workspace,
@@ -67,8 +65,7 @@ export async function executeRun(opts: RunOptions): Promise<void> {
     } finally {
       detach();
     }
-    void summary;
-    return;
+    return bus.getOutcome();
   }
 
   const { waitUntilExit } = render(
@@ -76,9 +73,6 @@ export async function executeRun(opts: RunOptions): Promise<void> {
       bus,
       taskTitle: task,
       logLines: config.ui.logLines,
-      onDone: (s) => {
-        summary = s;
-      },
     }),
   );
 
@@ -93,7 +87,7 @@ export async function executeRun(opts: RunOptions): Promise<void> {
     }),
     waitUntilExit(),
   ]);
-  void summary;
+  return bus.getOutcome();
 }
 
 export interface MultitaskRunOptions {
@@ -106,7 +100,7 @@ export interface MultitaskRunOptions {
   dryRun: boolean;
 }
 
-export async function executeMultitask(opts: MultitaskRunOptions): Promise<void> {
+export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOutcome> {
   const { goal, config, workspace, maxConcurrent, maxStreams, mode, dryRun } =
     opts;
 
@@ -146,9 +140,8 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<void>
       maxConcurrent,
       maxStreams,
     });
-    console.log(chalk.magenta("\nMultitask 完成!\n"));
     console.log(summary.slice(0, 1000));
-    return;
+    return bus.getOutcome();
   }
 
   if (!isInteractiveTTY()) {
@@ -158,23 +151,19 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<void>
     } finally {
       detach();
     }
-    return;
+    return bus.getOutcome();
   }
 
-  let summary = "";
   const { waitUntilExit } = render(
     React.createElement(MultitaskApp, {
       bus,
       goal,
       logLines: config.ui.logLines,
-      onDone: (s) => {
-        summary = s;
-      },
     }),
   );
 
   await Promise.all([coordinator.run(runOpts), waitUntilExit()]);
-  void summary;
+  return bus.getOutcome();
 }
 
 export function showQuickHelp(): void {

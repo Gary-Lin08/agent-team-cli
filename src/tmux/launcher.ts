@@ -135,7 +135,7 @@ export class TmuxLauncher {
       if (event.type === "done") {
         appendFileSync(
           this.logPath(leadPanelId),
-          `\n=== 完成 ===\n${event.summary.slice(0, 1000)}\n`,
+          `\n=== ${event.outcome === "failed" ? "失败" : "完成"} ===\n${event.summary.slice(0, 1000)}\n`,
         );
       }
     };

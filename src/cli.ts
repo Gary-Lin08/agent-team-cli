@@ -122,7 +122,7 @@ async function handleTask(
   }
 
   if (useParallel) {
-    await executeMultitask({
+    const outcome = await executeMultitask({
       goal: routing.goal,
       config,
       workspace: runWorkspace,
@@ -135,10 +135,11 @@ async function handleTask(
       mode,
       dryRun,
     });
+    if (outcome === "failed") process.exitCode = 1;
     return;
   }
 
-  await executeRun({
+  const outcome = await executeRun({
     task: routing.goal,
     config,
     workspace: runWorkspace,
@@ -146,6 +147,7 @@ async function handleTask(
     mode,
     dryRun,
   });
+  if (outcome === "failed") process.exitCode = 1;
 }
 
 async function runDoctor(): Promise<void> {

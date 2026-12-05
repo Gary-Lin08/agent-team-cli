@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
 import type { AnyRoleId, RoleId } from "../config.js";
 
-export type AgentStatus = "idle" | "running" | "done" | "error" | "waiting";
+export type AgentStatus = "idle" | "running" | "done" | "error" | "waiting" | "blocked";
+export type RunOutcome = "succeeded" | "failed";
 
 export interface PanelState {
   id: string;
@@ -21,11 +22,12 @@ export type BusEvent =
   | { type: "panel:status"; id: string; status: AgentStatus }
   | { type: "panel:append"; id: string; line: string }
   | { type: "progress"; completed: number; total: number }
-  | { type: "done"; summary: string }
+  | { type: "done"; summary: string; outcome: RunOutcome }
   | { type: "error"; message: string };
 
 export class EventBus extends EventEmitter {
   private panels = new Map<string, PanelState>();
+  private outcome?: RunOutcome;
 
   emitEvent(event: BusEvent): void {
     if (event.type === "panel:upsert") {
@@ -41,6 +43,8 @@ export class EventBus extends EventEmitter {
           panel.lines = panel.lines.slice(-200);
         }
       }
+    } else if (event.type === "done") {
+      this.outcome = event.outcome;
     }
     this.emit("event", event);
   }
@@ -53,8 +57,14 @@ export class EventBus extends EventEmitter {
     return this.panels.get(id);
   }
 
+  getOutcome(): RunOutcome {
+    if (!this.outcome) throw new Error("运行结束时未收到结果");
+    return this.outcome;
+  }
+
   reset(): void {
     this.panels.clear();
+    this.outcome = undefined;
     this.removeAllListeners("event");
   }
 }

@@ -74,6 +74,25 @@ export function topologicalBatches(tasks: WorkerTask[]): WorkerTask[][] {
   return batches;
 }
 
+export function enabledTaskBatches(
+  tasks: WorkerTask[],
+  enabledRoles: ReadonlySet<RoleId>,
+): WorkerTask[][] {
+  const bypassed = new Map<string, string[]>();
+  return topologicalBatches(tasks)
+    .map((batch) => batch.flatMap((task) => {
+      const dependsOn = [...new Set(
+        task.dependsOn.flatMap((id) => bypassed.get(id) ?? [id]),
+      )];
+      if (!enabledRoles.has(task.role)) {
+        bypassed.set(task.id, dependsOn);
+        return [];
+      }
+      return [{ ...task, dependsOn }];
+    }))
+    .filter((batch) => batch.length > 0);
+}
+
 export function buildDefaultPlan(userTask: string): TaskPlan {
   const needsUi = /页面|UI|前端|组件|界面|登录页|dashboard/i.test(userTask);
   const tasks: WorkerTask[] = [
@@ -127,7 +146,7 @@ export function buildDefaultPlan(userTask: string): TaskPlan {
 export interface TaskResult {
   taskId: string;
   role: RoleId;
-  status: "finished" | "error";
+  status: "finished" | "error" | "blocked";
   output: string;
 }
 
