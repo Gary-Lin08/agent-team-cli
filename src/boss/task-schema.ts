@@ -1,4 +1,5 @@
-import type { RoleId } from "../config.js";
+import { z } from "zod";
+import { ROLE_LABELS, type RoleId } from "../config.js";
 
 export interface WorkerTask {
   id: string;
@@ -13,20 +14,28 @@ export interface TaskPlan {
 }
 
 const TASK_JSON_RE = /```(?:json)?\s*([\s\S]*?)```/;
+const nonEmptyText = z.string().trim().min(1);
+const taskPlanSchema = z.object({
+  tasks: z.array(z.object({
+    id: nonEmptyText,
+    role: z.custom<RoleId>(
+      (role) => typeof role === "string" && Object.hasOwn(ROLE_LABELS, role),
+    ),
+    prompt: z.string().refine((prompt) => prompt.trim().length > 0),
+    dependsOn: z.array(nonEmptyText).nullish().transform((value) => value ?? []),
+  })).min(1),
+  summary: z.string().nullish().transform((value) => value ?? ""),
+});
 
 export function parseTaskPlan(text: string): TaskPlan | null {
   const match = text.match(TASK_JSON_RE);
   const jsonStr = match?.[1]?.trim() ?? text.trim();
 
   try {
-    const parsed = JSON.parse(jsonStr) as TaskPlan;
-    if (!Array.isArray(parsed.tasks)) return null;
-    for (const task of parsed.tasks) {
-      if (!task.id || !task.role || !task.prompt) return null;
-      task.dependsOn = task.dependsOn ?? [];
-    }
-    parsed.summary = parsed.summary ?? "";
-    return parsed;
+    const parsed = taskPlanSchema.safeParse(JSON.parse(jsonStr));
+    if (!parsed.success) return null;
+    topologicalBatches(parsed.data.tasks);
+    return parsed.data;
   } catch {
     return null;
   }
@@ -34,6 +43,16 @@ export function parseTaskPlan(text: string): TaskPlan | null {
 
 export function topologicalBatches(tasks: WorkerTask[]): WorkerTask[][] {
   const remaining = new Map(tasks.map((t) => [t.id, t]));
+  if (remaining.size !== tasks.length) {
+    throw new Error("任务 ID 重复，无法调度");
+  }
+  for (const task of tasks) {
+    for (const dep of task.dependsOn) {
+      if (!remaining.has(dep)) {
+        throw new Error(`任务 ${task.id} 依赖未定义的任务 ${dep}`);
+      }
+    }
+  }
   const completed = new Set<string>();
   const batches: WorkerTask[][] = [];
 

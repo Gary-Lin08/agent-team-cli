@@ -4,6 +4,7 @@ import { getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
 import type { EventBus } from "../events/bus.js";
 import { runWorkerViaSdk } from "../workers/runner.js";
 import { validateUserTask } from "../validation/task-validator.js";
+import { requirePositiveInteger } from "../lib/positive-integer.js";
 import {
   buildDefaultPlan,
   parseTaskPlan,
@@ -37,8 +38,10 @@ export class Director {
     }
 
     const apiKey = getApiKey();
-    const maxConcurrent =
-      options.maxConcurrent ?? config.workers.maxConcurrent;
+    const maxConcurrent = requirePositiveInteger(
+      options.maxConcurrent ?? config.workers.maxConcurrent,
+      "workers.maxConcurrent",
+    );
 
     bus.emitEvent({ type: "boss:status", message: "分析任务中..." });
     bus.emitEvent({ type: "boss:log", line: `收到任务: ${userTask}` });
@@ -55,14 +58,17 @@ export class Director {
     }
 
     const enabledRoles = new Set(config.roles.enabled);
-    plan.tasks = plan.tasks.filter((t) => enabledRoles.has(t.role));
+    const enabledTasks = plan.tasks.filter((task) => enabledRoles.has(task.role));
+    const batches = topologicalBatches(plan.tasks)
+      .map((batch) => batch.filter((task) => enabledRoles.has(task.role)))
+      .filter((batch) => batch.length > 0);
 
     bus.emitEvent({
       type: "boss:log",
-      line: `计划 ${plan.tasks.length} 个子任务: ${plan.summary}`,
+      line: `计划 ${enabledTasks.length} 个子任务: ${plan.summary}`,
     });
 
-    for (const task of plan.tasks) {
+    for (const task of enabledTasks) {
       bus.emitEvent({
         type: "panel:upsert",
         panel: {
@@ -76,9 +82,8 @@ export class Director {
       });
     }
 
-    const batches = topologicalBatches(plan.tasks);
     let completed = 0;
-    const total = plan.tasks.length;
+    const total = enabledTasks.length;
 
     bus.emitEvent({ type: "progress", completed, total });
     bus.emitEvent({ type: "boss:status", message: "派发工人中..." });
