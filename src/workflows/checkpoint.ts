@@ -5,7 +5,7 @@ import { z } from "zod";
 import { taskPlanSchema, type TaskPlan, type TaskResult } from "../boss/task-schema.js";
 import type { AppConfig } from "../config.js";
 import type { RunOutcome } from "../events/bus.js";
-import type { IsolatedWorkspace } from "../workspace/git-worktree.js";
+import { gitAt, type IsolatedWorkspace } from "../workspace/git-worktree.js";
 
 const checkpointSchema = z.object({
   version: z.literal(1),
@@ -14,6 +14,11 @@ const checkpointSchema = z.object({
   state: z.enum(["running", "succeeded", "failed"]),
   workspace: z.string(),
   identity: z.string(),
+  resumedFrom: z.string().optional(),
+  git: z.object({
+    commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    ref: z.string().min(1),
+  }).optional(),
   worktree: z.object({
     root: z.string(), workspace: z.string(), branch: z.string(), baseCommit: z.string(),
   }).optional(),
@@ -60,6 +65,17 @@ function workspaceIdentity(path: string): string {
   return `${stats.dev}/${stats.ino}`;
 }
 
+function gitPosition(workspace: string): Snapshot["git"] {
+  try {
+    return {
+      ref: gitAt(workspace, "rev-parse", "--abbrev-ref", "HEAD"),
+      commit: gitAt(workspace, "rev-parse", "--verify", "HEAD^{commit}"),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export function readCheckpoint(path: string, fingerprint: string, plan: TaskPlan): Snapshot {
   const state = checkpointSchema.parse(JSON.parse(readFileSync(path, "utf-8")));
   if (state.fingerprint !== fingerprint) {
@@ -78,6 +94,15 @@ export function readCheckpoint(path: string, fingerprint: string, plan: TaskPlan
   }
   if (realpathSync(state.workspace) !== state.workspace || workspaceIdentity(state.workspace) !== state.identity) {
     throw new Error(`检查点工作目录已改变: ${state.workspace}`);
+  }
+  if (state.git) {
+    const current = gitPosition(state.workspace);
+    if (current?.ref !== state.git.ref) throw new Error("检查点的 Git 分支已改变");
+    try {
+      gitAt(state.workspace, "merge-base", "--is-ancestor", state.git.commit, current.commit);
+    } catch {
+      throw new Error("当前 Git 历史不包含检查点提交");
+    }
   }
   return state;
 }
@@ -119,6 +144,8 @@ export function startCheckpoint(opts: {
     fingerprint: opts.fingerprint,
     workspace,
     identity: workspaceIdentity(workspace),
+    resumedFrom: opts.resumedFrom,
+    git: gitPosition(workspace),
     worktree: opts.worktree,
     completed: [...completed],
   };
@@ -130,6 +157,10 @@ export function startCheckpoint(opts: {
     record(result) {
       if (result.status !== "finished") return;
       state.completed.push({ ...result, status: "finished" });
+      if (state.git) {
+        const current = gitPosition(workspace);
+        if (current?.ref === state.git.ref) state.git = current;
+      }
       save(path, state, false);
     },
     finish(outcome) {

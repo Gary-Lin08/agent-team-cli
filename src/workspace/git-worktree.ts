@@ -11,7 +11,7 @@ export interface IsolatedWorkspace {
   baseCommit: string;
 }
 
-function gitAt(workspace: string, ...args: string[]): string {
+export function gitAt(workspace: string, ...args: string[]): string {
   return execFileSync("git", ["-C", workspace, ...args], {
     encoding: "utf-8",
     stdio: ["ignore", "pipe", "pipe"],

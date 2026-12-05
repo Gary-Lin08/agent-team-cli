@@ -223,7 +223,7 @@ agent-team workflow run examples/review-workflow.yaml --dry-run --checkpoint ses
 agent-team workflow run examples/review-workflow.yaml --dry-run --resume session.json
 ```
 
-Each continuation writes `<checkpoint>.next` and keeps the previous checkpoint available for inspection. Use the latest checkpoint path to continue again. Resume checks the workflow, runtime configuration, dry-run setting and original workspace directory. It restores successful task outputs and retries failed or unfinished tasks. Review the original workspace before retrying because an interrupted task can leave partial edits. Checkpoints contain agent outputs, so store them alongside other private run logs.
+Each continuation writes `<checkpoint>.next` and keeps the previous checkpoint available for inspection. Use the latest checkpoint path to continue again. Resume checks the workflow, runtime configuration, dry-run setting and original workspace directory. In a Git checkout, it also checks that the branch is unchanged and the current history still contains the saved commit. It restores successful task outputs and retries failed or unfinished tasks. Review the original workspace before retrying because an interrupted task can leave partial edits. Checkpoints contain agent outputs, so store them alongside other private run logs.
 
 ### Isolated Git checkout
 

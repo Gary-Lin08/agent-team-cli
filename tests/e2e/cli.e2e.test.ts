@@ -216,6 +216,18 @@ runtime: { cwd: '.', settingSources: [] }
       assert.equal(readFileSync(tracked, "utf8"), "local content");
       assert.equal(git(repo, "status", "--short"), changes);
 
+      const checkpoint = join(dir, "git-session.json");
+      const review = ["workflow", "run", join(root, "examples/review-workflow.yaml"), "--dry-run", "--jsonl"];
+      const [saved] = readEvents(run([...review, "--workspace", workspace, "--worktree", "--checkpoint", checkpoint], env));
+      assert.ok(saved.worktree);
+      git(saved.worktree.root, "switch", "-c", "different-branch");
+      assert.throws(() => run([...review, "--resume", checkpoint], env), (err: unknown) => {
+        const failure = err as { status: number; stderr: string };
+        assert.equal(failure.status, 1);
+        assert.match(failure.stderr, /Git 分支已改变/);
+        return true;
+      });
+
       const config = join(dir, "backends.json");
       writeFileSync(config, fixtureBackendConfig());
       const concurrent = readEvents(run([
@@ -301,7 +313,9 @@ tasks:
         assert.equal(resumed.filter((event) => event.type === "boss:log" && event.line?.includes("从检查点恢复任务")).length, 3);
         assert.equal(resumed.some((event) => event.type === "panel:status" && event.status === "running"), false);
         assert.equal(readFileSync(checkpoint, "utf8"), original);
-        assert.equal(JSON.parse(readFileSync(`${checkpoint}.next`, "utf8")).state, "succeeded");
+        const continuation = JSON.parse(readFileSync(`${checkpoint}.next`, "utf8"));
+        assert.equal(continuation.state, "succeeded");
+        assert.equal(continuation.resumedFrom, checkpoint);
       } finally {
         rmSync(checkpoint, { force: true });
         rmSync(`${checkpoint}.next`, { force: true });
