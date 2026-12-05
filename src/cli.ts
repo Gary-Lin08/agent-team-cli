@@ -311,6 +311,8 @@ function setupProgram(): void {
         .option("--config <path>", "配置文件")
         .option("--workspace <path>", "工作目录")
         .option("--worktree", "在独立 Git worktree 中运行")
+        .option("--checkpoint <path>", "保存任务检查点")
+        .option("--resume <path>", "从已保存的任务检查点继续")
         .option("-w, --workers <n>", "最大并发数")
         .option("--dry-run", "模拟运行")
         .option("--jsonl", "以 JSON Lines 输出运行事件")
@@ -318,10 +320,15 @@ function setupProgram(): void {
           config?: string;
           workspace?: string;
           worktree?: boolean;
+          checkpoint?: string;
+          resume?: string;
           workers?: string;
           dryRun?: boolean;
           jsonl?: boolean;
         }) => {
+          if (opts.resume && (opts.checkpoint || opts.workspace || opts.worktree)) {
+            throw new Error("--resume 使用原工作目录，并将新检查点写入 <path>.next");
+          }
           const config = loadConfig(opts.config);
           const workflow = loadWorkflow(file, config);
           const outcome = await executeRun({
@@ -334,6 +341,8 @@ function setupProgram(): void {
             textOnly: true,
             jsonl: opts.jsonl,
             worktree: opts.worktree,
+            checkpoint: opts.checkpoint,
+            resume: opts.resume,
             dryRun: effectiveDryRun(opts.dryRun),
           });
           if (outcome === "failed") process.exitCode = 1;

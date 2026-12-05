@@ -5,6 +5,7 @@ import type { EventBus } from "../events/bus.js";
 import { runWorkerViaSdk } from "../workers/runner.js";
 import { validateUserTask } from "../validation/task-validator.js";
 import { requirePositiveInteger } from "../lib/positive-integer.js";
+import type { CheckpointSession } from "../workflows/checkpoint.js";
 import {
   buildDefaultPlan,
   enabledTaskBatches,
@@ -22,6 +23,7 @@ export interface DirectorOptions {
   dryRun?: boolean;
   maxConcurrent?: number;
   plan?: TaskPlan;
+  checkpoint?: CheckpointSession;
 }
 
 export class Director {
@@ -30,7 +32,7 @@ export class Director {
   constructor(private readonly runWorker = runWorkerViaSdk) {}
 
   async run(options: DirectorOptions): Promise<string> {
-    const { userTask, config, workspace, bus, dryRun } = options;
+    const { userTask, config, workspace, bus, dryRun, checkpoint } = options;
     const results = new Map<string, TaskResult>();
     this.results = results;
     const validation = validateUserTask(userTask);
@@ -91,16 +93,25 @@ export class Director {
     let completed = 0;
     const total = enabledTasks.length;
 
+    for (const result of checkpoint?.completed ?? []) {
+      results.set(result.taskId, result);
+      completed++;
+      bus.emitEvent({ type: "panel:status", id: result.taskId, status: "done" });
+      bus.emitEvent({ type: "boss:log", line: `从检查点恢复任务 ${result.taskId}` });
+    }
+
     bus.emitEvent({ type: "progress", completed, total });
     bus.emitEvent({ type: "boss:status", message: "派发工人中..." });
 
     for (const batch of batches) {
+      const pending = batch.filter((task) => !results.has(task.id));
+      if (!pending.length) continue;
       bus.emitEvent({
         type: "boss:log",
-        line: `并行执行 ${batch.length} 个任务: ${batch.map((t) => t.id).join(", ")}`,
+        line: `并行执行 ${pending.length} 个任务: ${pending.map((t) => t.id).join(", ")}`,
       });
 
-      await this.runBatch(batch, {
+      await this.runBatch(pending, {
         config,
         workspace,
         bus,
@@ -108,7 +119,9 @@ export class Director {
         dryRun,
         maxConcurrent,
         results,
-        onSettled: () => {
+        onSettled: (task) => {
+          const result = results.get(task.id);
+          if (result) checkpoint?.record(result);
           completed++;
           bus.emitEvent({ type: "progress", completed, total });
         },
@@ -128,8 +141,10 @@ export class Director {
       dryRun,
     );
 
+    const outcome = failed ? "failed" : "succeeded";
+    checkpoint?.finish(outcome);
     bus.emitEvent({ type: "boss:status", message: failed ? "失败" : "完成" });
-    bus.emitEvent({ type: "done", summary, outcome: failed ? "failed" : "succeeded" });
+    bus.emitEvent({ type: "done", summary, outcome });
     return summary;
   }
 
@@ -192,7 +207,7 @@ export class Director {
       dryRun?: boolean;
       maxConcurrent: number;
       results: Map<string, TaskResult>;
-      onSettled: () => void;
+      onSettled: (task: WorkerTask) => void;
     },
   ): Promise<void> {
     const { maxConcurrent } = ctx;
@@ -243,13 +258,20 @@ export class Director {
     while (queue.length > 0 || running.length > 0) {
       while (queue.length > 0 && running.length < maxConcurrent) {
         const task = queue.shift()!;
-        const p = runOne(task).then(ctx.onSettled).finally(() => {
+        const p = runOne(task).then(() => ctx.onSettled(task)).finally(() => {
           const idx = running.indexOf(p);
           if (idx >= 0) running.splice(idx, 1);
         });
         running.push(p);
       }
-      if (running.length > 0) await Promise.race(running);
+      if (running.length > 0) {
+        try {
+          await Promise.race(running);
+        } catch (error) {
+          await Promise.allSettled(running);
+          throw error;
+        }
+      }
     }
   }
 

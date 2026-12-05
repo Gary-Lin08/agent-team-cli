@@ -7,6 +7,7 @@ export interface RunMetadata {
   workspace: string;
   dryRun: boolean;
   worktree?: IsolatedWorkspace;
+  checkpoint?: { path: string; resumedFrom?: string };
 }
 
 export function attachJsonlMode(bus: EventBus, metadata: RunMetadata): () => void {

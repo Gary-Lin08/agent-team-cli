@@ -214,6 +214,17 @@ agent-team workflow run examples/review-workflow.yaml --dry-run --jsonl > run.js
 
 Each record has `version: 1`, `runId`, a one-based `sequence`, and a `type`. The first record is `run:start` and identifies the workspace, run mode and dry-run setting. Look for `panel:status` to track tasks by ID and `progress` for counts. The last record of a completed run is `done`, with `summary` and `outcome` (`succeeded` or `failed`). A failed run exits with status `1`. Command-line and file validation can fail on `stderr` before a run starts.
 
+### Resume a workflow
+
+Create a checkpoint at a path in an existing directory. Agent Team writes completed task outputs after each successful task, including if another task is still running.
+
+```sh
+agent-team workflow run examples/review-workflow.yaml --dry-run --checkpoint session.json
+agent-team workflow run examples/review-workflow.yaml --dry-run --resume session.json
+```
+
+Each continuation writes `<checkpoint>.next` and keeps the previous checkpoint available for inspection. Use the latest checkpoint path to continue again. Resume checks the workflow, runtime configuration, dry-run setting and original workspace directory. It restores successful task outputs and retries failed or unfinished tasks. Review the original workspace before retrying because an interrupted task can leave partial edits. Checkpoints contain agent outputs, so store them alongside other private run logs.
+
 ### Isolated Git checkout
 
 Pass `--worktree` to start from the current commit in a fresh Git worktree. All workers in one run share that checkout. The source checkout retains its staged, unstaged and untracked changes. Choose a working directory tracked in `HEAD`, then install any runtime dependencies or configure local settings needed in the new checkout.

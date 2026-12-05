@@ -42,6 +42,8 @@ function readEvents(output: string) {
     summary?: string;
     workspace?: string;
     id?: string;
+    line?: string;
+    status?: string;
     worktree?: { root: string; workspace: string; branch: string; baseCommit: string };
   });
 }
@@ -244,6 +246,28 @@ tasks:
           return true;
         },
       );
+    });
+  });
+
+  it("从检查点恢复已成功任务并保留原记录", () => {
+    const example = join(root, "examples/review-workflow.yaml");
+    withYaml("unused", (path) => {
+      const checkpoint = join(dirname(path), "session.json");
+      const args = ["workflow", "run", example, "--dry-run", "--jsonl"];
+      try {
+        const initial = readEvents(run([...args, "--checkpoint", checkpoint]));
+        assert.equal(initial.at(-1)?.outcome, "succeeded");
+        const original = readFileSync(checkpoint, "utf8");
+        const resumed = readEvents(run([...args, "--resume", checkpoint]));
+        assert.equal(resumed.at(-1)?.outcome, "succeeded");
+        assert.equal(resumed.filter((event) => event.type === "boss:log" && event.line?.includes("从检查点恢复任务")).length, 3);
+        assert.equal(resumed.some((event) => event.type === "panel:status" && event.status === "running"), false);
+        assert.equal(readFileSync(checkpoint, "utf8"), original);
+        assert.equal(JSON.parse(readFileSync(`${checkpoint}.next`, "utf8")).state, "succeeded");
+      } finally {
+        rmSync(checkpoint, { force: true });
+        rmSync(`${checkpoint}.next`, { force: true });
+      }
     });
   });
 

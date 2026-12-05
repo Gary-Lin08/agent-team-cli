@@ -14,6 +14,8 @@ import { attachTextMode, isInteractiveTTY } from "../ui/text-mode.js";
 import { attachJsonlMode, type RunMetadata } from "../ui/jsonl-mode.js";
 import { formatError } from "../lib/format-error.js";
 import { worktreeFactory } from "../workspace/git-worktree.js";
+import { checkpointFingerprint, readCheckpoint, startCheckpoint } from "../workflows/checkpoint.js";
+import { resolve } from "node:path";
 
 function prepareWorkspace(opts: { workspace: string; worktree?: boolean; jsonl?: boolean; isolateStreams?: boolean }) {
   const create = opts.worktree || opts.isolateStreams ? worktreeFactory(opts.workspace) : undefined;
@@ -60,11 +62,27 @@ export interface RunOptions {
   textOnly?: boolean;
   jsonl?: boolean;
   worktree?: boolean;
+  checkpoint?: string;
+  resume?: string;
 }
 
 export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
   const { task, config, maxConcurrent, mode, dryRun } = opts;
-  const { workspace, worktree } = prepareWorkspace(opts);
+  const checkpointPath = opts.resume ? `${resolve(opts.resume)}.next` : opts.checkpoint;
+  const plan = opts.plan;
+  if (checkpointPath && !plan) throw new Error("检查点需要显式 YAML 工作流");
+  const fingerprint = checkpointPath && plan
+    ? checkpointFingerprint(plan, config, dryRun || !getApiKey())
+    : undefined;
+  const previous = opts.resume && plan && fingerprint
+    ? readCheckpoint(resolve(opts.resume), fingerprint, plan)
+    : undefined;
+  const { workspace, worktree } = previous ?? prepareWorkspace(opts);
+  const checkpoint = checkpointPath && fingerprint ? startCheckpoint({
+    path: checkpointPath, workspace, worktree, fingerprint,
+    previous, resumedFrom: opts.resume ? resolve(opts.resume) : undefined,
+  }) : undefined;
+  if (checkpoint && !opts.jsonl) console.log(`检查点 ${checkpoint.path}`);
 
   if (!getApiKey() && !dryRun) {
     console.warn(
@@ -85,7 +103,8 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
     bus,
     dryRun,
     maxConcurrent,
-    plan: opts.plan,
+    plan,
+    checkpoint,
   };
 
   if (mode === "tmux" && !opts.jsonl) {
@@ -99,6 +118,7 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
   if (opts.jsonl || opts.textOnly || !isInteractiveTTY()) {
     return runHeadless(bus, {
       mode: "pipeline", workspace, worktree, dryRun: dryRun || !getApiKey(),
+      checkpoint: checkpoint && { path: checkpoint.path, resumedFrom: checkpoint.resumedFrom },
     }, () => director.run(runOpts), opts.jsonl);
   }
 
