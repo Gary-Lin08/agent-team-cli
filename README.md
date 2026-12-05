@@ -204,6 +204,16 @@ Version `1` requires a `goal` and a list of `tasks`. Each task has an `id`, a `r
 
 [Competitive review and product roadmap](docs/competitive-review.md)
 
+### CI and scripts
+
+Add `--jsonl` to `run`, `multitask`, or `workflow run` to stream JSON Lines to `stdout` in headless mode. Redirect that stream to keep a run artifact.
+
+```sh
+agent-team workflow run examples/review-workflow.yaml --dry-run --jsonl > run.jsonl
+```
+
+Each record has `version: 1`, `runId`, a one-based `sequence`, and a `type`. The first record is `run:start` and identifies the workspace, run mode and dry-run setting. Look for `panel:status` to track tasks by ID and `progress` for counts. The last record of a completed run is `done`, with `summary` and `outcome` (`succeeded` or `failed`). A failed run exits with status `1`. Command-line and file validation can fail on `stderr` before a run starts.
+
 ## Two run modes
 
 | Mode | Triggered by | Best for |

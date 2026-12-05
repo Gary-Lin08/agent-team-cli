@@ -55,6 +55,7 @@ function sharedOpts(cmd: Command) {
     .option("-p, --parallel", "Multitask 并行模式")
     .option("--workspace <path>", "工作目录")
     .option("--config <path>", "配置文件")
+    .option("--jsonl", "以 JSON Lines 输出运行事件")
     .option("--dry-run", "模拟运行", false);
 }
 
@@ -69,12 +70,13 @@ async function handleTask(
     config?: string;
     dryRun?: boolean;
     streams?: string;
+    jsonl?: boolean;
   },
   requireText: boolean,
 ): Promise<void> {
   const text = joinPrompt(promptParts);
   if (!text) {
-    if (requireText) {
+    if (requireText || opts.jsonl) {
       console.error(chalk.red('请写任务，例如: agent-team "加登录页"'));
       process.exit(1);
     }
@@ -119,7 +121,7 @@ async function handleTask(
 
   const runWorkspace = routing.workspace ?? workspace;
 
-  for (const hint of routing.hints) {
+  for (const hint of opts.jsonl ? [] : routing.hints) {
     console.log(chalk.magenta(`↳ ${hint}`));
   }
 
@@ -136,6 +138,7 @@ async function handleTask(
       ),
       mode,
       dryRun,
+      jsonl: opts.jsonl,
     });
     if (outcome === "failed") process.exitCode = 1;
     return;
@@ -148,6 +151,7 @@ async function handleTask(
     maxConcurrent,
     mode,
     dryRun,
+    jsonl: opts.jsonl,
   });
   if (outcome === "failed") process.exitCode = 1;
 }
@@ -297,11 +301,13 @@ function setupProgram(): void {
         .option("--workspace <path>", "工作目录")
         .option("-w, --workers <n>", "最大并发数")
         .option("--dry-run", "模拟运行")
+        .option("--jsonl", "以 JSON Lines 输出运行事件")
         .action(async (file: string, opts: {
           config?: string;
           workspace?: string;
           workers?: string;
           dryRun?: boolean;
+          jsonl?: boolean;
         }) => {
           const config = loadConfig(opts.config);
           const workflow = loadWorkflow(file, config);
@@ -313,6 +319,7 @@ function setupProgram(): void {
             maxConcurrent: parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers"),
             mode: "ink",
             textOnly: true,
+            jsonl: opts.jsonl,
             dryRun: effectiveDryRun(opts.dryRun),
           });
           if (outcome === "failed") process.exitCode = 1;

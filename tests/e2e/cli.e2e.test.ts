@@ -30,6 +30,19 @@ function withYaml(content: string, check: (path: string) => void): void {
   }
 }
 
+function readEvents(output: string) {
+  return output.trim().split(/\r?\n/).map((line) => JSON.parse(line) as {
+    type: string;
+    version: number;
+    runId: string;
+    sequence: number;
+    mode?: string;
+    dryRun?: boolean;
+    outcome?: string;
+    summary?: string;
+  });
+}
+
 describe("CLI E2E", () => {
   it("T1-1: doctor 可运行", () => {
     let code = 0;
@@ -93,11 +106,14 @@ runtime: { cwd: '.', settingSources: [] }
 `, (configPath) => {
       for (const mode of ["run", "multitask"]) {
         assert.throws(
-          () => run([mode, "测试空角色配置", "--dry-run", "--config", configPath]),
+          () => run([mode, "测试空角色配置", "--dry-run", "--jsonl", "--config", configPath]),
           (err: unknown) => {
             const failure = err as { status: number; stdout: string };
             assert.equal(failure.status, 1);
-            assert.match(failure.stdout, /没有可执行/);
+            const done = readEvents(failure.stdout).at(-1);
+            assert.equal(done?.type, "done");
+            assert.equal(done?.outcome, "failed");
+            assert.match(done?.summary ?? "", /没有可执行/);
             return true;
           },
         );
@@ -115,6 +131,20 @@ runtime: { cwd: '.', settingSources: [] }
     assert.match(output, /使用工作流文件中的任务计划/);
     assert.match(output, /\[verify\] 状态 → done/);
     assert.doesNotMatch(output, /task-architect/);
+  });
+
+  it("自动路由的 Multitask 在 stdout 输出连续的 JSONL 事件", () => {
+    const events = readEvents(run(["并行分析项目", "--dry-run", "--jsonl", "--streams", "2"]));
+    const start = events[0];
+    assert.equal(start.type, "run:start");
+    assert.equal(start.mode, "multitask");
+    assert.equal(start.dryRun, true);
+    assert.match(start.runId, /^[0-9a-f-]{36}$/);
+    assert.ok(events.every((event, index) =>
+      event.version === 1 && event.runId === start.runId && event.sequence === index + 1,
+    ));
+    assert.equal(events.at(-1)?.type, "done");
+    assert.equal(events.at(-1)?.outcome, "succeeded");
   });
 
   it("拒绝包含未知依赖的 YAML 工作流", () => {

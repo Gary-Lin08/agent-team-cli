@@ -11,6 +11,29 @@ import { App } from "../ui/App.js";
 import { MultitaskApp } from "../ui/MultitaskApp.js";
 import { runTmuxMode, runMultitaskTmuxMode } from "../tmux/launcher.js";
 import { attachTextMode, isInteractiveTTY } from "../ui/text-mode.js";
+import { attachJsonlMode, type RunMetadata } from "../ui/jsonl-mode.js";
+import { formatError } from "../lib/format-error.js";
+
+async function runHeadless(
+  bus: EventBus,
+  metadata: RunMetadata,
+  run: () => Promise<string>,
+  jsonl = false,
+): Promise<RunOutcome> {
+  const detach = jsonl ? attachJsonlMode(bus, metadata) : attachTextMode(bus, metadata.mode);
+  try {
+    await run();
+    return bus.getOutcome();
+  } catch (err) {
+    if (!jsonl) throw err;
+    const message = formatError(err);
+    bus.emitEvent({ type: "error", message });
+    bus.emitEvent({ type: "done", outcome: "failed", summary: message });
+    return "failed";
+  } finally {
+    detach();
+  }
+}
 
 export interface RunOptions {
   task: string;
@@ -21,6 +44,7 @@ export interface RunOptions {
   dryRun: boolean;
   plan?: TaskPlan;
   textOnly?: boolean;
+  jsonl?: boolean;
 }
 
 export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
@@ -48,7 +72,7 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
     plan: opts.plan,
   };
 
-  if (mode === "tmux") {
+  if (mode === "tmux" && !opts.jsonl) {
     const summary = await runTmuxMode(runOpts);
     console.log(summary.slice(0, 1000));
     return bus.getOutcome();
@@ -56,14 +80,10 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
 
   const director = new Director();
 
-  if (opts.textOnly || !isInteractiveTTY()) {
-    const detach = attachTextMode(bus);
-    try {
-      await director.run(runOpts);
-    } finally {
-      detach();
-    }
-    return bus.getOutcome();
+  if (opts.jsonl || opts.textOnly || !isInteractiveTTY()) {
+    return runHeadless(bus, {
+      mode: "pipeline", workspace, dryRun: dryRun || !getApiKey(),
+    }, () => director.run(runOpts), opts.jsonl);
   }
 
   const { waitUntilExit } = render(
@@ -86,6 +106,7 @@ export interface MultitaskRunOptions {
   maxStreams: number;
   mode: UiMode;
   dryRun: boolean;
+  jsonl?: boolean;
 }
 
 export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOutcome> {
@@ -118,7 +139,7 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOu
     maxStreams,
   };
 
-  if (mode === "tmux") {
+  if (mode === "tmux" && !opts.jsonl) {
     const summary = await runMultitaskTmuxMode({
       goal,
       config,
@@ -132,14 +153,10 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOu
     return bus.getOutcome();
   }
 
-  if (!isInteractiveTTY()) {
-    const detach = attachTextMode(bus, "multitask");
-    try {
-      await coordinator.run(runOpts);
-    } finally {
-      detach();
-    }
-    return bus.getOutcome();
+  if (opts.jsonl || !isInteractiveTTY()) {
+    return runHeadless(bus, {
+      mode: "multitask", workspace, dryRun: dryRun || !getApiKey(),
+    }, () => coordinator.run(runOpts), opts.jsonl);
   }
 
   const { waitUntilExit } = render(
