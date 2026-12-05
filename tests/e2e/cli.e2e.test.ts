@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
@@ -47,14 +47,17 @@ function readEvents(output: string) {
 
 describe("CLI E2E", () => {
   it("T1-1: doctor 可运行", () => {
-    let code = 0;
-    try {
-      run(["doctor"]);
-    } catch (e: unknown) {
-      const err = e as { status?: number };
-      code = err.status ?? 1;
-    }
-    assert.ok(code === 0 || code === 1, "doctor should exit 0 or 1");
+    const result = spawnSync(process.execPath, [cli, "doctor"], {
+      cwd: root,
+      encoding: "utf-8",
+      timeout: 20_000,
+      env: { ...process.env, CURSOR_API_KEY: "" },
+    });
+    assert.ifError(result.error);
+    assert.ok(result.status === 0 || result.status === 1);
+    assert.match(result.stdout, /agent-team doctor/);
+    assert.match(result.stdout, /tmux:/);
+    assert.doesNotMatch(result.stderr, /which|where\.exe/i);
   });
 
   it("T1-2: roles list 含 multitask-coordinator", () => {

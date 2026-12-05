@@ -180,15 +180,17 @@ async function runDoctor(): Promise<void> {
     detail: apiKey ? "已设置" : "未设置（将以 dry-run 运行）",
   });
 
+  const tmux = findTmux();
   checks.push({
     name: "tmux",
-    pass: !!findTmux(),
-    detail: findTmux() ?? "未安装（--tmux 时需要）",
+    pass: !!tmux,
+    detail: tmux ?? "未安装（--tmux 时需要）",
   });
+  const agentCli = findAgentCli();
   checks.push({
     name: "agent CLI",
-    pass: !!findAgentCli(),
-    detail: findAgentCli() ?? "未安装（可选）",
+    pass: !!agentCli,
+    detail: agentCli ?? "未安装（可选）",
   });
 
   const rgPath = getConfiguredRipgrepPath();
