@@ -61,6 +61,7 @@ const STATUS_ICON: Record<string, string> = {
   running: "▶",
   done: "✓",
   error: "✗",
+  blocked: "⊘",
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -69,6 +70,7 @@ const STATUS_COLOR: Record<string, string> = {
   running: "green",
   done: "blue",
   error: "red",
+  blocked: "yellow",
 };
 
 export function WorkerPanel({
@@ -108,11 +110,10 @@ export function WorkerPanel({
 interface AppProps {
   bus: EventBus;
   taskTitle: string;
-  onDone: (summary: string) => void;
   logLines?: number;
 }
 
-export function App({ bus, taskTitle, onDone, logLines = 8 }: AppProps) {
+export function App({ bus, taskTitle, logLines = 8 }: AppProps) {
   const { exit } = useApp();
   const [status, setStatus] = useState("初始化");
   const [bossLogs, setBossLogs] = useState<string[]>([]);
@@ -167,7 +168,6 @@ export function App({ bus, taskTitle, onDone, logLines = 8 }: AppProps) {
           break;
         case "done":
           setSummary(event.summary);
-          onDone(event.summary);
           break;
         case "error":
           setBossLogs((prev) => [...prev, `[错误] ${event.message}`]);
@@ -179,7 +179,7 @@ export function App({ bus, taskTitle, onDone, logLines = 8 }: AppProps) {
     return () => {
       bus.off("event", handler);
     };
-  }, [bus, onDone]);
+  }, [bus]);
 
   useInput(
     (input, key) => {

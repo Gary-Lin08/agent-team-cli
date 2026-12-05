@@ -189,6 +189,75 @@ A valid task needs at least 3 characters and can't be a placeholder such as `q`,
 | `--tmux` | Use tmux split panes (requires tmux) |
 | `-m, --mode ink\|tmux` | UI mode |
 
+## Versioned workflows
+
+Save a workflow alongside your project's code when the same roles and dependencies should run each time. Start with [the review workflow](examples/review-workflow.yaml).
+
+```sh
+agent-team workflow validate examples/review-workflow.yaml
+agent-team workflow run examples/review-workflow.yaml --dry-run --workers 2
+```
+
+Version `1` requires a `goal` and a list of `tasks`. Each task has an `id`, a `role` from `agent-team roles list` (excluding the two coordinator roles), and a `prompt`. `dependsOn` lists predecessor IDs and defaults to `[]`. `summary` is optional. Validation prints the execution stages and rejects duplicate IDs, unknown prerequisites, cycles, and roles disabled in the selected configuration.
+
+`workflow run` uses the terminal text interface and accepts `--workspace` and `--config`. It uses the file's task plan directly. If a worker fails, dependent tasks are blocked and independent tasks still run. The CLI exits with status `1` on failure. A run without a Cursor API key simulates worker execution.
+
+[Competitive review and product roadmap](docs/competitive-review.md)
+
+### CI and scripts
+
+Add `--jsonl` to `run`, `multitask`, or `workflow run` to stream JSON Lines to `stdout` in headless mode. Redirect that stream to keep a run artifact.
+
+```sh
+agent-team workflow run examples/review-workflow.yaml --dry-run --jsonl > run.jsonl
+```
+
+Each record has `version: 1`, `runId`, a one-based `sequence`, and a `type`. The first record is `run:start` and identifies the workspace, run mode and dry-run setting. Look for `panel:status` to track tasks by ID and `progress` for counts. The last record of a completed run is `done`, with `summary` and `outcome` (`succeeded` or `failed`). A failed run exits with status `1`. Command-line and file validation can fail on `stderr` before a run starts.
+
+### Resume a workflow
+
+Create a checkpoint at a path in an existing directory. Agent Team writes completed task outputs after each successful task, including if another task is still running.
+
+```sh
+agent-team workflow run examples/review-workflow.yaml --dry-run --checkpoint session.json
+agent-team workflow run examples/review-workflow.yaml --dry-run --resume session.json
+```
+
+Each continuation writes `<checkpoint>.next` and keeps the previous checkpoint available for inspection. Use the latest checkpoint path to continue again. Resume checks the workflow, runtime configuration, dry-run setting and original workspace directory. In a Git checkout, it also checks that the branch is unchanged and the current history still contains the saved commit. It restores successful task outputs and retries failed or unfinished tasks. Review the original workspace before retrying because an interrupted task can leave partial edits. Checkpoints contain agent outputs, so store them alongside other private run logs.
+
+### Isolated Git checkout
+
+Pass `--worktree` to start from the current commit in a fresh Git worktree. All workers in one run share that checkout. The source checkout retains its staged, unstaged and untracked changes. Choose a working directory tracked in `HEAD`, then install any runtime dependencies or configure local settings needed in the new checkout.
+
+```sh
+agent-team workflow run examples/review-workflow.yaml --workspace . --worktree --dry-run
+```
+
+The CLI reports the checkout path and branch. With `--jsonl`, these appear under `worktree` in `run:start`. Inspect the checkout with `git -C <path> status` or open it in your editor. Worktrees stay available after the run and can be removed with `git worktree remove <path>` once reviewed. They isolate repository edits from the original checkout and share the machine's runtime permissions.
+
+Use `--isolate-streams` for independent parallel edits. It selects Multitask mode and creates one checkout for the coordinator and one for each stream, all based on the same commit. Each stream's path and branch are listed in the final report and in its `stream:workspace` JSONL event. The `stream:changes` event includes changed tracked paths relative to the starting commit and untracked files that Git does not ignore. Review the branches and choose which changes to integrate after the run.
+
+```sh
+agent-team multitask "Review the parser and tests independently" --isolate-streams --dry-run --jsonl
+```
+
+### Select an Agent backend
+
+The default backend uses the Cursor SDK. To use another local agent, copy `agent-team.config.yaml`, keep the existing settings, and set `runtime.backend` to `command`. The executable receives the prompt on stdin in the task's workspace. It should return the final text on stdout and exit nonzero on failure. Agent Team uses the same backend for planning, workers and summaries. For field definitions and flags, see the [Codex non-interactive CLI reference](https://learn.chatgpt.com/docs/non-interactive-mode).
+
+```yaml
+runtime:
+  cwd: "."
+  settingSources: []
+  backend: command
+  command:
+    executable: codex
+    args: [exec, --sandbox, workspace-write, "-"]
+    timeoutMs: 1800000
+```
+
+Use `--config ./your-config.yaml` and authenticate with the chosen tool using its own setup. For Windows, choose a native executable such as `codex.exe` or a Node executable followed by the absolute path of the CLI entry point. Use an explicit `--dry-run` to simulate work when a command backend is selected.
+
 ## Two run modes
 
 | Mode | Triggered by | Best for |

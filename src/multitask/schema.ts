@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { taskPlanSchema } from "../boss/task-schema.js";
 import type { RoleId } from "../config.js";
 
 /** 一条可并行执行的工作流 */
@@ -16,22 +18,32 @@ export interface MultitaskPlan {
 }
 
 const JSON_BLOCK_RE = /```(?:json)?\s*([\s\S]*?)```/;
+export const COORDINATOR_PANEL_ID = "multitask-coordinator";
+const streamSchema = taskPlanSchema.shape.tasks.element.omit({ dependsOn: true }).extend({
+  id: z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
+  title: z.string().trim().min(1).nullish(),
+});
+const planSchema = z.object({
+  streams: z.array(streamSchema).min(1),
+  goal: z.string().nullish(),
+  strategy: z.string().nullish(),
+});
 
 export function parseMultitaskPlan(text: string): MultitaskPlan | null {
   const match = text.match(JSON_BLOCK_RE);
   const jsonStr = match?.[1]?.trim() ?? text.trim();
 
   try {
-    const parsed = JSON.parse(jsonStr) as MultitaskPlan;
-    if (!Array.isArray(parsed.streams)) return null;
-    for (const stream of parsed.streams) {
-      if (!stream.id || !stream.role || !stream.prompt) return null;
-      stream.title = stream.title ?? stream.id;
-      stream.dependsOn = [];
-    }
-    parsed.goal = parsed.goal ?? "";
-    parsed.strategy = parsed.strategy ?? "并行执行";
-    return parsed;
+    const { streams, goal, strategy } = planSchema.parse(JSON.parse(jsonStr));
+    const ids = new Set(streams.map((stream) => stream.id));
+    if (ids.size !== streams.length || ids.has(COORDINATOR_PANEL_ID)) return null;
+    return {
+      goal: goal ?? "",
+      strategy: strategy ?? "并行执行",
+      streams: streams.map((stream) => ({
+        ...stream, title: stream.title ?? stream.id, dependsOn: [],
+      })),
+    };
   } catch {
     return null;
   }

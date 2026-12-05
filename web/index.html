@@ -7,8 +7,13 @@
     <title>ChatGPT</title>
     <script>
       (function () {
-        var key = 'chatgpt-clone-theme';
-        var theme = localStorage.getItem(key) || 'dark';
+        var theme = 'dark';
+        try {
+          var saved = JSON.parse(localStorage.getItem('chatgpt-clone-theme'));
+          if (saved === 'light' || saved === 'dark' || saved === 'system') theme = saved;
+        } catch {
+          // Use the default theme when storage is unavailable or invalid.
+        }
         var resolved =
           theme === 'system'
             ? window.matchMedia('(prefers-color-scheme: dark)').matches

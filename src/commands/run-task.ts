@@ -2,14 +2,54 @@ import chalk from "chalk";
 import { render } from "ink";
 import React from "react";
 import type { AppConfig, UiMode } from "../config.js";
-import { getApiKey } from "../config.js";
-import { EventBus } from "../events/bus.js";
+import { effectiveDryRun } from "../config.js";
+import { EventBus, type RunOutcome } from "../events/bus.js";
 import { Director } from "../boss/director.js";
+import type { TaskPlan } from "../boss/task-schema.js";
 import { MultitaskCoordinator } from "../multitask/coordinator.js";
 import { App } from "../ui/App.js";
 import { MultitaskApp } from "../ui/MultitaskApp.js";
 import { runTmuxMode, runMultitaskTmuxMode } from "../tmux/launcher.js";
 import { attachTextMode, isInteractiveTTY } from "../ui/text-mode.js";
+import { attachJsonlMode, type RunMetadata } from "../ui/jsonl-mode.js";
+import { formatError } from "../lib/format-error.js";
+import { worktreeFactory } from "../workspace/git-worktree.js";
+import { checkpointFingerprint, readCheckpoint, startCheckpoint } from "../workflows/checkpoint.js";
+import { resolve } from "node:path";
+
+function prepareWorkspace(opts: { workspace: string; worktree?: boolean; jsonl?: boolean; isolateStreams?: boolean }) {
+  const create = opts.worktree || opts.isolateStreams ? worktreeFactory(opts.workspace) : undefined;
+  const worktree = create?.();
+  if (worktree && !opts.jsonl) {
+    console.log(`Git worktree ${worktree.root} (${worktree.branch})`);
+  }
+  return {
+    workspace: worktree?.workspace ?? opts.workspace,
+    worktree,
+    createStreamWorkspace: opts.isolateStreams ? create : undefined,
+  };
+}
+
+async function runHeadless(
+  bus: EventBus,
+  metadata: RunMetadata,
+  run: () => Promise<string>,
+  jsonl = false,
+): Promise<RunOutcome> {
+  const detach = jsonl ? attachJsonlMode(bus, metadata) : attachTextMode(bus, metadata.mode);
+  try {
+    await run();
+    return bus.getOutcome();
+  } catch (err) {
+    if (!jsonl) throw err;
+    const message = formatError(err);
+    bus.emitEvent({ type: "error", message });
+    bus.emitEvent({ type: "done", outcome: "failed", summary: message });
+    return "failed";
+  } finally {
+    detach();
+  }
+}
 
 export interface RunOptions {
   task: string;
@@ -18,12 +58,34 @@ export interface RunOptions {
   maxConcurrent: number;
   mode: UiMode;
   dryRun: boolean;
+  plan?: TaskPlan;
+  textOnly?: boolean;
+  jsonl?: boolean;
+  worktree?: boolean;
+  checkpoint?: string;
+  resume?: string;
 }
 
-export async function executeRun(opts: RunOptions): Promise<void> {
-  const { task, config, workspace, maxConcurrent, mode, dryRun } = opts;
+export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
+  const { task, config, maxConcurrent, mode } = opts;
+  const dryRun = effectiveDryRun(opts.dryRun, config);
+  const checkpointPath = opts.resume ? `${resolve(opts.resume)}.next` : opts.checkpoint;
+  const plan = opts.plan;
+  if (checkpointPath && !plan) throw new Error("检查点需要显式 YAML 工作流");
+  const fingerprint = checkpointPath && plan
+    ? checkpointFingerprint(plan, config, dryRun)
+    : undefined;
+  const previous = opts.resume && plan && fingerprint
+    ? readCheckpoint(resolve(opts.resume), fingerprint, plan)
+    : undefined;
+  const { workspace, worktree } = previous ?? prepareWorkspace(opts);
+  const checkpoint = checkpointPath && fingerprint ? startCheckpoint({
+    path: checkpointPath, workspace, worktree, fingerprint,
+    previous, resumedFrom: opts.resume ? resolve(opts.resume) : undefined,
+  }) : undefined;
+  if (checkpoint && !opts.jsonl) console.log(`检查点 ${checkpoint.path}`);
 
-  if (!getApiKey() && !dryRun) {
+  if (dryRun && !opts.dryRun) {
     console.warn(
       chalk.yellow(
         "未设置 CURSOR_API_KEY，将以 dry-run 模式运行。设置 API Key 后可调用真实 Agent。",
@@ -35,40 +97,30 @@ export async function executeRun(opts: RunOptions): Promise<void> {
   config.ui.mode = mode;
 
   const bus = new EventBus();
+  const runOpts = {
+    userTask: task,
+    config,
+    workspace,
+    bus,
+    dryRun,
+    maxConcurrent,
+    plan,
+    checkpoint,
+  };
 
-  if (mode === "tmux") {
-    const summary = await runTmuxMode({
-      userTask: task,
-      config,
-      workspace,
-      bus,
-      dryRun,
-      maxConcurrent,
-    });
-    console.log(chalk.green("\n完成!\n"));
+  if (mode === "tmux" && !opts.jsonl) {
+    const summary = await runTmuxMode(runOpts);
     console.log(summary.slice(0, 1000));
-    return;
+    return bus.getOutcome();
   }
 
-  let summary = "";
   const director = new Director();
 
-  if (!isInteractiveTTY()) {
-    const detach = attachTextMode(bus);
-    try {
-      summary = await director.run({
-        userTask: task,
-        config,
-        workspace,
-        bus,
-        dryRun,
-        maxConcurrent,
-      });
-    } finally {
-      detach();
-    }
-    void summary;
-    return;
+  if (opts.jsonl || opts.textOnly || !isInteractiveTTY()) {
+    return runHeadless(bus, {
+      mode: "pipeline", workspace, worktree, dryRun, backend: config.runtime.backend ?? "cursor",
+      checkpoint: checkpoint && { path: checkpoint.path, resumedFrom: checkpoint.resumedFrom },
+    }, () => director.run(runOpts), opts.jsonl);
   }
 
   const { waitUntilExit } = render(
@@ -76,24 +128,11 @@ export async function executeRun(opts: RunOptions): Promise<void> {
       bus,
       taskTitle: task,
       logLines: config.ui.logLines,
-      onDone: (s) => {
-        summary = s;
-      },
     }),
   );
 
-  await Promise.all([
-    director.run({
-      userTask: task,
-      config,
-      workspace,
-      bus,
-      dryRun,
-      maxConcurrent,
-    }),
-    waitUntilExit(),
-  ]);
-  void summary;
+  await Promise.all([director.run(runOpts), waitUntilExit()]);
+  return bus.getOutcome();
 }
 
 export interface MultitaskRunOptions {
@@ -104,13 +143,18 @@ export interface MultitaskRunOptions {
   maxStreams: number;
   mode: UiMode;
   dryRun: boolean;
+  jsonl?: boolean;
+  worktree?: boolean;
+  isolateStreams?: boolean;
 }
 
-export async function executeMultitask(opts: MultitaskRunOptions): Promise<void> {
-  const { goal, config, workspace, maxConcurrent, maxStreams, mode, dryRun } =
+export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOutcome> {
+  const { goal, config, maxConcurrent, maxStreams, mode } =
     opts;
+  const dryRun = effectiveDryRun(opts.dryRun, config);
+  const { workspace, worktree, createStreamWorkspace } = prepareWorkspace(opts);
 
-  if (!getApiKey() && !dryRun) {
+  if (dryRun && !opts.dryRun) {
     console.warn(
       chalk.yellow("未设置 CURSOR_API_KEY，将以 dry-run 模式运行。"),
     );
@@ -134,47 +178,31 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<void>
     dryRun,
     maxConcurrent,
     maxStreams,
+    createStreamWorkspace,
   };
 
-  if (mode === "tmux") {
-    const summary = await runMultitaskTmuxMode({
-      goal,
-      config,
-      workspace,
-      bus,
-      dryRun,
-      maxConcurrent,
-      maxStreams,
-    });
-    console.log(chalk.magenta("\nMultitask 完成!\n"));
-    console.log(summary.slice(0, 1000));
-    return;
+  if (mode === "tmux" && !opts.jsonl) {
+    const summary = await runMultitaskTmuxMode(runOpts);
+    console.log(summary);
+    return bus.getOutcome();
   }
 
-  if (!isInteractiveTTY()) {
-    const detach = attachTextMode(bus, "multitask");
-    try {
-      await coordinator.run(runOpts);
-    } finally {
-      detach();
-    }
-    return;
+  if (opts.jsonl || !isInteractiveTTY()) {
+    return runHeadless(bus, {
+      mode: "multitask", workspace, worktree, dryRun, backend: config.runtime.backend ?? "cursor",
+    }, () => coordinator.run(runOpts), opts.jsonl);
   }
 
-  let summary = "";
   const { waitUntilExit } = render(
     React.createElement(MultitaskApp, {
       bus,
       goal,
       logLines: config.ui.logLines,
-      onDone: (s) => {
-        summary = s;
-      },
     }),
   );
 
   await Promise.all([coordinator.run(runOpts), waitUntilExit()]);
-  void summary;
+  return bus.getOutcome();
 }
 
 export function showQuickHelp(): void {

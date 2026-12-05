@@ -3,11 +3,14 @@ import type { AppConfig, RoleId } from "../config.js";
 import { ROLE_LABELS, loadRolePrompt } from "../config.js";
 import type { EventBus } from "../events/bus.js";
 import { sleep } from "../lib/sleep.js";
+import { promptBackend } from "./backend.js";
 import {
   buildContextPrompt,
   type TaskResult,
   type WorkerTask,
 } from "../boss/task-schema.js";
+
+type WorkerResult = TaskResult & { status: "finished" | "error" };
 
 export interface RunnerOptions {
   config: AppConfig;
@@ -22,10 +25,10 @@ export interface RunnerOptions {
   cooldownMs?: number;
 }
 
-export async function runWorkerViaSdk(
+export async function runWorkerTask(
   task: WorkerTask,
   options: RunnerOptions,
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const {
     config,
     workspace,
@@ -50,12 +53,13 @@ export async function runWorkerViaSdk(
   const rolePrompt = loadRolePrompt(task.role);
   const message = `${rolePrompt}\n\n---\n\n${fullPrompt}`;
 
-  if (dryRun || !apiKey) {
+  const useCommand = config.runtime.backend === "command";
+  if (dryRun || (!useCommand && !apiKey)) {
     return simulateWorker(task, bus, panelId);
   }
 
   const attempts = maxRetries + 1;
-  let lastResult: TaskResult | undefined;
+  let lastResult: WorkerResult | undefined;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (attempt > 1) {
@@ -70,9 +74,9 @@ export async function runWorkerViaSdk(
     }
 
     lastResult =
-      workerMode === "prompt"
-        ? await runWorkerViaPrompt(task, message, { config, workspace, apiKey, bus, panelId })
-        : await runWorkerViaAgent(task, message, { config, workspace, apiKey, bus, panelId });
+      !useCommand && workerMode === "agent" && apiKey
+        ? await runWorkerViaAgent(task, message, { config, workspace, apiKey, bus, panelId })
+        : await runWorkerViaPrompt(task, message, { config, workspace, apiKey, bus, panelId });
 
     if (lastResult.status === "finished") {
       return lastResult;
@@ -88,52 +92,24 @@ async function runWorkerViaPrompt(
   ctx: {
     config: AppConfig;
     workspace: string;
-    apiKey: string;
+    apiKey?: string;
     bus: EventBus;
     panelId: string;
   },
-): Promise<TaskResult> {
-  const { task: workerTask, config, workspace, apiKey, bus, panelId } = {
-    task,
-    ...ctx,
-  };
+): Promise<WorkerResult> {
+  const { config, workspace, apiKey, bus, panelId } = ctx;
 
   try {
-    const result = await Agent.prompt(message, {
-      apiKey,
-      model: { id: config.workers.defaultModel },
-      local: {
-        cwd: workspace,
-        settingSources: config.runtime.settingSources as never[],
-      },
+    const output = await promptBackend(message, {
+      config, workspace, apiKey,
+      onLine: (line) => bus.emitEvent({ type: "panel:append", id: panelId, line }),
     });
-
-    const output =
-      typeof result.result === "string"
-        ? result.result
-        : JSON.stringify(result.result ?? "");
-
-    for (const line of output.split("\n")) {
-      if (line.trim()) {
-        bus.emitEvent({ type: "panel:append", id: panelId, line });
-      }
-    }
-
-    if (result.status === "error") {
-      bus.emitEvent({ type: "panel:status", id: panelId, status: "error" });
-      return {
-        taskId: workerTask.id,
-        role: workerTask.role,
-        status: "error",
-        output,
-      };
-    }
 
     bus.emitEvent({ type: "panel:status", id: panelId, status: "done" });
     bus.emitEvent({ type: "panel:append", id: panelId, line: "[完成]" });
     return {
-      taskId: workerTask.id,
-      role: workerTask.role,
+      taskId: task.id,
+      role: task.role,
       status: "finished",
       output,
     };
@@ -147,8 +123,8 @@ async function runWorkerViaPrompt(
     bus.emitEvent({ type: "panel:status", id: panelId, status: "error" });
     bus.emitEvent({ type: "panel:append", id: panelId, line: `[错误] ${msg}` });
     return {
-      taskId: workerTask.id,
-      role: workerTask.role,
+      taskId: task.id,
+      role: task.role,
       status: "error",
       output: msg,
     };
@@ -165,7 +141,7 @@ async function runWorkerViaAgent(
     bus: EventBus;
     panelId: string;
   },
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const { config, workspace, apiKey, bus, panelId } = ctx;
 
   try {
@@ -231,7 +207,7 @@ async function simulateWorker(
   task: WorkerTask,
   bus: EventBus,
   panelId: string,
-): Promise<TaskResult> {
+): Promise<WorkerResult> {
   const lines = [
     `[模拟] ${ROLE_LABELS[task.role]} 正在处理...`,
     `任务 ID: ${task.id}`,

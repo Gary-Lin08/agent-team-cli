@@ -1,13 +1,17 @@
-import { Agent, CursorAgentError } from "@cursor/sdk";
+import { CursorAgentError } from "@cursor/sdk";
 import type { AppConfig } from "../config.js";
-import { getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
+import { effectiveDryRun, getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
 import type { EventBus } from "../events/bus.js";
-import { runWorkerViaSdk } from "../workers/runner.js";
+import { runWorkerTask } from "../workers/runner.js";
+import { promptBackend } from "../workers/backend.js";
 import { sleep } from "../lib/sleep.js";
+import { requirePositiveInteger } from "../lib/positive-integer.js";
 import { resolveMultitaskWorkerMode } from "./concurrency.js";
 import type { WorkerTask } from "../boss/task-schema.js";
+import { listWorktreeChanges, type IsolatedWorkspace } from "../workspace/git-worktree.js";
 import {
   buildDefaultMultitaskPlan,
+  COORDINATOR_PANEL_ID,
   parseMultitaskPlan,
   type MultitaskPlan,
   type StreamResult,
@@ -21,19 +25,32 @@ export interface MultitaskOptions {
   dryRun?: boolean;
   maxConcurrent?: number;
   maxStreams?: number;
+  createStreamWorkspace?: () => IsolatedWorkspace;
 }
 
-const COORDINATOR_PANEL_ID = "multitask-coordinator";
+interface StreamCheckout {
+  worktree: IsolatedWorkspace;
+  paths?: string[];
+}
 
 export class MultitaskCoordinator {
   private results = new Map<string, StreamResult>();
 
   async run(options: MultitaskOptions): Promise<string> {
-    const { goal, config, workspace, bus, dryRun } = options;
+    const { goal, config, workspace, bus } = options;
+    const dryRun = effectiveDryRun(options.dryRun, config);
+    const results = new Map<string, StreamResult>();
+    const worktrees = new Map<string, StreamCheckout>();
+    this.results = results;
     const apiKey = getApiKey();
-    const maxConcurrent =
-      options.maxConcurrent ?? config.workers.maxConcurrent;
-    const maxStreams = options.maxStreams ?? config.multitask?.maxStreams ?? 6;
+    const maxConcurrent = requirePositiveInteger(
+      options.maxConcurrent ?? config.workers.maxConcurrent,
+      "并发数",
+    );
+    const maxStreams = requirePositiveInteger(
+      options.maxStreams ?? config.multitask?.maxStreams ?? 6,
+      "multitask.maxStreams",
+    );
 
     this.initCoordinatorPanel(bus, goal);
 
@@ -44,7 +61,7 @@ export class MultitaskCoordinator {
     bus.emitEvent({ type: "coordinator:log", line: `Goal: ${goal}` });
 
     let plan: MultitaskPlan;
-    if (dryRun || !apiKey) {
+    if (dryRun) {
       plan = buildDefaultMultitaskPlan(goal, maxStreams);
       bus.emitEvent({
         type: "coordinator:log",
@@ -101,7 +118,7 @@ export class MultitaskCoordinator {
     });
     bus.emitEvent({
       type: "coordinator:log",
-      line: `模式: worker=${resolveMultitaskWorkerMode(config)}, 并发=${maxConcurrent}, streams=${plan.streams.length}`,
+      line: `模式: worker=${config.runtime.backend === "command" ? "command" : resolveMultitaskWorkerMode(config)}, 并发=${maxConcurrent}, streams=${plan.streams.length}`,
     });
 
     await this.runAllParallel(plan.streams, {
@@ -111,6 +128,9 @@ export class MultitaskCoordinator {
       apiKey,
       dryRun,
       maxConcurrent,
+      results,
+      worktrees,
+      createStreamWorkspace: options.createStreamWorkspace,
     });
 
     bus.emitEvent({ type: "progress", completed: total, total });
@@ -119,21 +139,32 @@ export class MultitaskCoordinator {
       message: "汇总各 stream 结果...",
     });
 
-    const summary = await this.summarize(
+    const failed = total === 0 || [...results.values()].some((r) => r.status === "error");
+    const report = await this.summarize(
       goal,
       plan,
       config,
       workspace,
       apiKey,
       bus,
+      results,
+      failed,
       dryRun,
     );
+    const checkouts = [...worktrees].map(([id, { worktree, paths }]) => {
+      const checkout = `- ${id}: ${worktree.workspace} (${worktree.branch})`;
+      if (!paths) return `${checkout} · 无法读取变更`;
+      const preview = paths.slice(0, 5).map((path) => JSON.stringify(path)).join(", ");
+      const detail = preview ? ` · ${preview}${paths.length > 5 ? ", …" : ""}` : "";
+      return `${checkout} · ${paths.length} 个变更文件${detail}`;
+    });
+    const summary = checkouts.length ? `${report}\n\n## Git worktrees\n${checkouts.join("\n")}` : report;
 
-    bus.emitEvent({ type: "done", summary });
     bus.emitEvent({
       type: "coordinator:status",
-      message: "完成",
+      message: failed ? "失败" : "完成",
     });
+    bus.emitEvent({ type: "done", summary, outcome: failed ? "failed" : "succeeded" });
     return summary;
   }
 
@@ -154,7 +185,7 @@ export class MultitaskCoordinator {
     goal: string,
     config: AppConfig,
     workspace: string,
-    apiKey: string,
+    apiKey: string | undefined,
     bus: EventBus,
     maxStreams: number,
   ): Promise<MultitaskPlan> {
@@ -165,19 +196,7 @@ export class MultitaskCoordinator {
 最多拆成 ${maxStreams} 条并行 stream。请输出 JSON 代码块。`;
 
     try {
-      const result = await Agent.prompt(prompt, {
-        apiKey,
-        model: { id: config.workers.defaultModel },
-        local: {
-          cwd: workspace,
-          settingSources: config.runtime.settingSources as never[],
-        },
-      });
-
-      const text =
-        typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result);
+      const text = await promptBackend(prompt, { config, workspace, apiKey });
 
       bus.emitEvent({
         type: "coordinator:log",
@@ -221,6 +240,9 @@ export class MultitaskCoordinator {
       apiKey?: string;
       dryRun?: boolean;
       maxConcurrent: number;
+      results: Map<string, StreamResult>;
+      worktrees: Map<string, StreamCheckout>;
+      createStreamWorkspace?: () => IsolatedWorkspace;
     },
   ): Promise<void> {
     const { maxConcurrent, config } = ctx;
@@ -228,18 +250,22 @@ export class MultitaskCoordinator {
     const running: Promise<void>[] = [];
     let completed = 0;
     const total = streams.length;
-    const staggerMs = config.multitask?.staggerMs ?? 2000;
-    const cooldownMs = config.multitask?.cooldownMs ?? 3000;
+    const useCursor = config.runtime.backend !== "command";
+    const staggerMs = ctx.dryRun ? 0 : (config.multitask?.staggerMs ?? (useCursor ? 2000 : 0));
+    const cooldownMs = config.multitask?.cooldownMs ?? (useCursor ? 3000 : 0);
     const maxRetries = config.multitask?.maxRetries ?? 1;
     const workerMode = resolveMultitaskWorkerMode(config);
+    let nextLaunch = Promise.resolve();
     let lastLaunchAt = 0;
 
-    const waitStagger = async () => {
+    const waitStagger = () => {
       if (staggerMs <= 0) return;
-      const now = Date.now();
-      const waitFor = Math.max(0, lastLaunchAt + staggerMs - now);
-      if (waitFor > 0) await sleep(waitFor);
-      lastLaunchAt = Date.now();
+      nextLaunch = nextLaunch.then(async () => {
+        const waitFor = lastLaunchAt + staggerMs - Date.now();
+        if (waitFor > 0) await sleep(waitFor);
+        lastLaunchAt = Date.now();
+      });
+      return nextLaunch;
     };
 
     const runOne = async (stream: MultitaskPlan["streams"][0]) => {
@@ -259,9 +285,17 @@ export class MultitaskCoordinator {
 
       let result;
       try {
-        result = await runWorkerViaSdk(workerTask, {
+        const worktree = ctx.createStreamWorkspace?.();
+        if (worktree) {
+          ctx.worktrees.set(stream.id, { worktree });
+          ctx.bus.emitEvent({ type: "stream:workspace", id: stream.id, worktree });
+          ctx.bus.emitEvent({
+            type: "panel:append", id: stream.id, line: `Git worktree ${worktree.workspace}`,
+          });
+        }
+        result = await runWorkerTask(workerTask, {
           config: ctx.config,
-          workspace: ctx.workspace,
+          workspace: worktree?.workspace ?? ctx.workspace,
           bus: ctx.bus,
           apiKey: ctx.apiKey,
           dryRun: ctx.dryRun,
@@ -291,7 +325,17 @@ export class MultitaskCoordinator {
         };
       }
 
-      if (cooldownMs > 0 && !ctx.dryRun && ctx.apiKey) {
+      const checkout = ctx.worktrees.get(stream.id);
+      if (checkout) {
+        try {
+          checkout.paths = listWorktreeChanges(checkout.worktree);
+          ctx.bus.emitEvent({ type: "stream:changes", id: stream.id, paths: checkout.paths });
+        } catch {
+          ctx.bus.emitEvent({ type: "panel:append", id: stream.id, line: "无法读取 Git worktree 变更" });
+        }
+      }
+
+      if (cooldownMs > 0 && !ctx.dryRun) {
         ctx.bus.emitEvent({
           type: "coordinator:log",
           line: `冷却 ${cooldownMs}ms 后启动下一路...`,
@@ -299,7 +343,7 @@ export class MultitaskCoordinator {
         await sleep(cooldownMs);
       }
 
-      this.results.set(stream.id, {
+      ctx.results.set(stream.id, {
         streamId: stream.id,
         title: stream.title,
         role: stream.role,
@@ -336,9 +380,11 @@ export class MultitaskCoordinator {
     workspace: string,
     apiKey: string | undefined,
     bus: EventBus,
+    results: Map<string, StreamResult>,
+    failed: boolean,
     dryRun?: boolean,
   ): Promise<string> {
-    const parts = [...this.results.entries()]
+    const parts = [...results.entries()]
       .map(
         ([id, r]) =>
           `### ${id} (${r.title} / ${ROLE_LABELS[r.role]}) — ${r.status}\n${r.output.slice(0, 500)}`,
@@ -351,7 +397,12 @@ export class MultitaskCoordinator {
       line: "正在汇总...",
     });
 
-    if (dryRun || !apiKey) {
+    if (failed) {
+      bus.emitEvent({ type: "panel:status", id: COORDINATOR_PANEL_ID, status: "error" });
+      return `## Multitask 失败\n\n${parts || "没有可执行的 stream，请检查已启用角色。"}`;
+    }
+
+    if (dryRun) {
       const summary = `## Multitask 完成（dry-run）\n\nGoal: ${goal}\n策略: ${plan.strategy}\n\n各 stream 产出:\n${parts}`;
       bus.emitEvent({
         type: "coordinator:log",
@@ -377,18 +428,7 @@ ${parts}
 请用中文输出最终汇总报告（不需要 JSON）。`;
 
     try {
-      const result = await Agent.prompt(summarizePrompt, {
-        apiKey,
-        model: { id: config.workers.defaultModel },
-        local: {
-          cwd: workspace,
-          settingSources: config.runtime.settingSources as never[],
-        },
-      });
-      const summary =
-        typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result);
+      const summary = await promptBackend(summarizePrompt, { config, workspace, apiKey });
       bus.emitEvent({
         type: "coordinator:log",
         line: "协调员已输出最终汇总",

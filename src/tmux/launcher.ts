@@ -1,22 +1,26 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EventBus, BusEvent } from "../events/bus.js";
 
-export function findTmux(): string | null {
+function findExecutable(name: string): string | null {
   try {
-    return execSync("which tmux", { encoding: "utf-8" }).trim() || null;
+    const lookup = process.platform === "win32" ? "where.exe" : "which";
+    return execFileSync(lookup, [name], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).split(/\r?\n/)[0].trim() || null;
   } catch {
     return null;
   }
 }
 
+export function findTmux(): string | null {
+  return findExecutable("tmux");
+}
+
 export function findAgentCli(): string | null {
-  try {
-    return execSync("which agent", { encoding: "utf-8" }).trim() || null;
-  } catch {
-    return null;
-  }
+  return findExecutable("agent");
 }
 
 /** 在新终端窗口 attach tmux（macOS）；失败时返回 false，需用户手动 attach */
@@ -135,7 +139,7 @@ export class TmuxLauncher {
       if (event.type === "done") {
         appendFileSync(
           this.logPath(leadPanelId),
-          `\n=== 完成 ===\n${event.summary.slice(0, 1000)}\n`,
+          `\n=== ${event.outcome === "failed" ? "失败" : "完成"} ===\n${event.summary.slice(0, 1000)}\n`,
         );
       }
     };
@@ -234,6 +238,7 @@ export async function runMultitaskTmuxMode(options: {
   dryRun?: boolean;
   maxConcurrent?: number;
   maxStreams?: number;
+  createStreamWorkspace?: import("../multitask/coordinator.js").MultitaskOptions["createStreamWorkspace"];
 }): Promise<string> {
   const { goal, config, workspace, bus, dryRun } = options;
   const sessionId = Date.now().toString(36);
@@ -276,6 +281,7 @@ export async function runMultitaskTmuxMode(options: {
       dryRun,
       maxConcurrent: options.maxConcurrent ?? config.workers.maxConcurrent,
       maxStreams: options.maxStreams,
+      createStreamWorkspace: options.createStreamWorkspace,
     });
   } finally {
     detachBus();

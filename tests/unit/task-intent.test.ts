@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
 import {
   wantsParallelMode,
   wantsProjectAnalysis,
@@ -29,5 +30,12 @@ describe("task-intent", () => {
       false,
     );
     assert.equal(r.workspace, process.cwd());
+    assert.equal(r.goal, "分析项目");
+  });
+
+  it("展开用户主目录作为 workspace", () => {
+    const r = routeTask("分析项目 ~/", false);
+    assert.equal(r.workspace, homedir());
+    assert.equal(r.goal, "分析项目");
   });
 });

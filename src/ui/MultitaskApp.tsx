@@ -66,14 +66,12 @@ function CoordinatorPanel({
 interface MultitaskAppProps {
   bus: EventBus;
   goal: string;
-  onDone: (summary: string) => void;
   logLines?: number;
 }
 
 export function MultitaskApp({
   bus,
   goal,
-  onDone,
   logLines = 8,
 }: MultitaskAppProps) {
   const { exit } = useApp();
@@ -149,7 +147,6 @@ export function MultitaskApp({
           break;
         case "done":
           setSummary(event.summary);
-          onDone(event.summary);
           break;
         case "error":
           setCoordLogs((prev) => [...prev, `[错误] ${event.message}`]);
@@ -162,7 +159,7 @@ export function MultitaskApp({
       bus.off("event", handler);
       return;
     };
-  }, [bus, onDone]);
+  }, [bus]);
 
   useInput(
     (input, key) => {

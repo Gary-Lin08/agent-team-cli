@@ -30,9 +30,12 @@ import { startRepl } from "./commands/repl.js";
 import { routeTask } from "./commands/task-intent.js";
 import { findAgentCli, findTmux } from "./tmux/launcher.js";
 import { formatError } from "./lib/format-error.js";
+import { parsePositiveInt } from "./lib/positive-integer.js";
 import { getConfiguredRipgrepPath } from "./lib/sdk-init.js";
 import { printClarifyAndExit } from "./validation/clarify-template.js";
 import { validateUserTask } from "./validation/task-validator.js";
+import { topologicalBatches } from "./boss/task-schema.js";
+import { loadWorkflow } from "./workflows/workflow-file.js";
 
 const packageJson = JSON.parse(
   readFileSync(
@@ -51,17 +54,11 @@ function sharedOpts(cmd: Command) {
     .option("--tmux", "tmux 分屏")
     .option("-p, --parallel", "Multitask 并行模式")
     .option("--workspace <path>", "工作目录")
+    .option("--worktree", "在独立 Git worktree 中运行")
+    .option("--isolate-streams", "为每个并行任务创建独立 Git worktree")
     .option("--config <path>", "配置文件")
+    .option("--jsonl", "以 JSON Lines 输出运行事件")
     .option("--dry-run", "模拟运行", false);
-}
-
-function parsePositiveInt(value: string | undefined, fallback: number): number {
-  if (!value) return fallback;
-  const n = parseInt(value, 10);
-  if (Number.isNaN(n) || n < 1) {
-    throw new Error(`无效数字: ${value}`);
-  }
-  return n;
 }
 
 async function handleTask(
@@ -72,28 +69,35 @@ async function handleTask(
     tmux?: boolean;
     parallel?: boolean;
     workspace?: string;
+    worktree?: boolean;
+    isolateStreams?: boolean;
     config?: string;
     dryRun?: boolean;
     streams?: string;
+    jsonl?: boolean;
   },
   requireText: boolean,
 ): Promise<void> {
   const text = joinPrompt(promptParts);
   if (!text) {
-    if (requireText) {
+    if (requireText || opts.jsonl) {
       console.error(chalk.red('请写任务，例如: agent-team "加登录页"'));
       process.exit(1);
     }
     const config = loadConfig(opts.config);
     await startRepl({
-      parallel: opts.parallel,
+      config,
+      worktree: opts.worktree,
+      isolateStreams: opts.isolateStreams,
+      parallel: opts.parallel || opts.isolateStreams,
       workers: opts.workers
-        ? parsePositiveInt(opts.workers, config.workers.maxConcurrent)
+        ? parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers")
         : undefined,
       streams: opts.streams
         ? parsePositiveInt(
             opts.streams,
             config.multitask?.maxStreams ?? 6,
+            "--streams",
           )
         : undefined,
       dryRun: opts.dryRun ?? false,
@@ -113,22 +117,22 @@ async function handleTask(
 
   const config = loadConfig(opts.config);
   const workspace = resolveWorkspace(opts.workspace ?? process.cwd());
-  const routing = routeTask(taskText, opts.parallel ?? false);
+  const routing = routeTask(taskText, Boolean(opts.parallel || opts.isolateStreams));
   const useParallel = routing.useParallel;
   const maxConcurrent = useParallel
     ? resolveMultitaskConcurrency(config, opts.workers)
-    : parsePositiveInt(opts.workers, config.workers.maxConcurrent);
+    : parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers");
   const mode: UiMode = opts.tmux ? "tmux" : ((opts.mode as UiMode) ?? config.ui.mode);
-  const dryRun = effectiveDryRun(opts.dryRun ?? false);
+  const dryRun = effectiveDryRun(opts.dryRun, config);
 
   const runWorkspace = routing.workspace ?? workspace;
 
-  for (const hint of routing.hints) {
+  for (const hint of opts.jsonl ? [] : routing.hints) {
     console.log(chalk.magenta(`↳ ${hint}`));
   }
 
   if (useParallel) {
-    await executeMultitask({
+    const outcome = await executeMultitask({
       goal: routing.goal,
       config,
       workspace: runWorkspace,
@@ -136,24 +140,32 @@ async function handleTask(
       maxStreams: parsePositiveInt(
         opts.streams,
         config.multitask?.maxStreams ?? 6,
+        "--streams",
       ),
       mode,
       dryRun,
+      jsonl: opts.jsonl,
+      worktree: opts.worktree,
+      isolateStreams: opts.isolateStreams,
     });
+    if (outcome === "failed") process.exitCode = 1;
     return;
   }
 
-  await executeRun({
+  const outcome = await executeRun({
     task: routing.goal,
     config,
     workspace: runWorkspace,
     maxConcurrent,
     mode,
     dryRun,
+    jsonl: opts.jsonl,
+    worktree: opts.worktree,
   });
+  if (outcome === "failed") process.exitCode = 1;
 }
 
-async function runDoctor(): Promise<void> {
+async function runDoctor(configPath?: string): Promise<void> {
   let ok = true;
   const checks: Array<{ name: string; pass: boolean; detail: string }> = [];
 
@@ -169,18 +181,20 @@ async function runDoctor(): Promise<void> {
   checks.push({
     name: "CURSOR_API_KEY",
     pass: !!apiKey,
-    detail: apiKey ? "已设置" : "未设置（将以 dry-run 运行）",
+    detail: apiKey ? "已设置" : "未设置（Cursor 后端使用 dry-run）",
   });
 
+  const tmux = findTmux();
   checks.push({
     name: "tmux",
-    pass: !!findTmux(),
-    detail: findTmux() ?? "未安装（--tmux 时需要）",
+    pass: !!tmux,
+    detail: tmux ?? "未安装（--tmux 时需要）",
   });
+  const agentCli = findAgentCli();
   checks.push({
     name: "agent CLI",
-    pass: !!findAgentCli(),
-    detail: findAgentCli() ?? "未安装（可选）",
+    pass: !!agentCli,
+    detail: agentCli ?? "未安装（可选）",
   });
 
   const rgPath = getConfiguredRipgrepPath();
@@ -203,11 +217,13 @@ async function runDoctor(): Promise<void> {
 
   let config;
   try {
-    config = loadConfig();
+    config = loadConfig(configPath);
     checks.push({
       name: "配置文件",
       pass: true,
-      detail: `defaultModel=${config.workers.defaultModel}`,
+      detail: config.runtime.backend === "command"
+        ? `backend=command (${config.runtime.command?.executable})`
+        : `backend=cursor · defaultModel=${config.workers.defaultModel}`,
     });
   } catch (err) {
     ok = false;
@@ -235,7 +251,7 @@ async function runDoctor(): Promise<void> {
     );
   }
 
-  if (apiKey) {
+  if (apiKey && config?.runtime.backend !== "command") {
     try {
       const { Cursor } = await import("@cursor/sdk");
       await Cursor.me({ apiKey });
@@ -277,10 +293,70 @@ function setupProgram(): void {
   });
 
   program
+    .command("workflow")
+    .description("验证及运行版本化 YAML 工作流")
+    .addCommand(
+      new Command("validate")
+        .argument("<file>", "YAML 工作流")
+        .option("--config <path>", "配置文件")
+        .action((file: string, opts: { config?: string }) => {
+          const workflow = loadWorkflow(file, loadConfig(opts.config));
+          console.log(`工作流有效 · ${workflow.goal}`);
+          for (const batch of topologicalBatches(workflow.tasks)) {
+            console.log(`  ${batch.map((task) => `${task.id} (${task.role})`).join(", ")}`);
+          }
+        }),
+    )
+    .addCommand(
+      new Command("run")
+        .argument("<file>", "YAML 工作流")
+        .option("--config <path>", "配置文件")
+        .option("--workspace <path>", "工作目录")
+        .option("--worktree", "在独立 Git worktree 中运行")
+        .option("--checkpoint <path>", "保存任务检查点")
+        .option("--resume <path>", "从已保存的任务检查点继续")
+        .option("-w, --workers <n>", "最大并发数")
+        .option("--dry-run", "模拟运行")
+        .option("--jsonl", "以 JSON Lines 输出运行事件")
+        .action(async (file: string, opts: {
+          config?: string;
+          workspace?: string;
+          worktree?: boolean;
+          checkpoint?: string;
+          resume?: string;
+          workers?: string;
+          dryRun?: boolean;
+          jsonl?: boolean;
+        }) => {
+          if (opts.resume && (opts.checkpoint || opts.workspace || opts.worktree)) {
+            throw new Error("--resume 使用原工作目录，并将新检查点写入 <path>.next");
+          }
+          const config = loadConfig(opts.config);
+          const workflow = loadWorkflow(file, config);
+          const outcome = await executeRun({
+            task: workflow.goal,
+            plan: workflow,
+            config,
+            workspace: resolveWorkspace(opts.workspace),
+            maxConcurrent: parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers"),
+            mode: "ink",
+            textOnly: true,
+            jsonl: opts.jsonl,
+            worktree: opts.worktree,
+            checkpoint: opts.checkpoint,
+            resume: opts.resume,
+            dryRun: effectiveDryRun(opts.dryRun, config),
+          });
+          if (outcome === "failed") process.exitCode = 1;
+        }),
+    );
+
+  program
     .command("doctor")
     .description("检查环境")
-    .action(async () => {
-      await runDoctor();
+    .option("--config <path>", "配置文件")
+    .action(async (opts: { config?: string }) => {
+      await runDoctor(opts.config);
     });
 
   const testCmd = program.command("test").description("运行内置测试");
@@ -303,9 +379,9 @@ function setupProgram(): void {
         process.exit(1);
       }
       const code = await runSdkTest({
-        count: parsePositiveInt(opts.count, 3),
+        count: parsePositiveInt(opts.count, 3, "--count"),
         mode: opts.mode as "prompt" | "agent" | "both",
-        delayMs: parsePositiveInt(opts.delay, 3000),
+        delayMs: parsePositiveInt(opts.delay, 3000, "--delay"),
       });
       process.exit(code);
     });

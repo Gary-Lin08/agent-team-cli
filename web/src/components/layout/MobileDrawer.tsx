@@ -20,7 +20,7 @@ export function MobileDrawer({ open, onClose, children }: MobileDrawerProps) {
         role="dialog"
         aria-modal="true"
         aria-label="侧边栏"
-        className={cn('fixed inset-y-0 left-0 z-50')}
+        className={cn('fixed inset-y-0 left-0 z-50 w-[var(--sidebar-width)]')}
       >
         {children}
       </div>

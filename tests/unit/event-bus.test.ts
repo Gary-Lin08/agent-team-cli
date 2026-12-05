@@ -33,7 +33,8 @@ describe("event-bus", () => {
       if (e.type === "done") done = true;
     });
     bus.emitEvent({ type: "progress", completed: 2, total: 4 });
-    bus.emitEvent({ type: "done", summary: "完成" });
+    bus.emitEvent({ type: "done", summary: "完成", outcome: "succeeded" });
     assert.equal(done, true);
+    assert.equal(bus.getOutcome(), "succeeded");
   });
 });

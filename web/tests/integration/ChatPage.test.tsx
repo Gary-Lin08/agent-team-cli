@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ChatPage } from '@/pages/ChatPage'
+import { useChatStore } from '@/stores/chatStore'
 
 vi.mock('@/services/mockChatEngine', () => ({
   streamMockResponse: vi.fn(async (_text: string, onChunk: (c: string) => void) => {
@@ -25,7 +26,7 @@ function renderChat(initialPath = '/chat') {
 
 describe('ChatPage 集成', () => {
   beforeEach(() => {
-    localStorage.clear()
+    useChatStore.getState().clearAll()
   })
 
   it('渲染侧边栏、空状态与输入框', () => {
@@ -44,7 +45,7 @@ describe('ChatPage 集成', () => {
     await user.type(textarea, '你好')
     await user.click(screen.getByLabelText('发送消息'))
 
-    expect(screen.getByText('你好')).toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByText('你好', { exact: true })).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByText('这是 AI 模拟回复')).toBeInTheDocument()
     })
@@ -56,7 +57,7 @@ describe('ChatPage 集成', () => {
 
     await user.type(screen.getByPlaceholderText('询问任何问题'), '第一条消息')
     await user.click(screen.getByLabelText('发送消息'))
-    await waitFor(() => expect(screen.getByText('第一条消息')).toBeInTheDocument())
+    await waitFor(() => expect(within(screen.getByRole('main')).getByText('第一条消息')).toBeInTheDocument())
 
     await user.click(screen.getByRole('button', { name: '新对话' }))
     expect(screen.getByText('今天有什么可以帮到你？')).toBeInTheDocument()
@@ -67,7 +68,7 @@ describe('ChatPage 集成', () => {
     renderChat()
     await user.click(screen.getByRole('button', { name: '写一封邮件' }))
     await waitFor(() => {
-      expect(screen.getByText('写一封邮件')).toBeInTheDocument()
+      expect(within(screen.getByRole('main')).getByText('写一封邮件')).toBeInTheDocument()
     })
   })
 })
