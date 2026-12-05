@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { BusEvent, EventBus } from "../events/bus.js";
+import type { IsolatedWorkspace } from "../workspace/git-worktree.js";
 
 export interface RunMetadata {
   mode: "pipeline" | "multitask";
   workspace: string;
   dryRun: boolean;
+  worktree?: IsolatedWorkspace;
 }
 
 export function attachJsonlMode(bus: EventBus, metadata: RunMetadata): () => void {

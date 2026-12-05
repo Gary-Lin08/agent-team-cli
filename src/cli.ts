@@ -54,6 +54,7 @@ function sharedOpts(cmd: Command) {
     .option("--tmux", "tmux 分屏")
     .option("-p, --parallel", "Multitask 并行模式")
     .option("--workspace <path>", "工作目录")
+    .option("--worktree", "在独立 Git worktree 中运行")
     .option("--config <path>", "配置文件")
     .option("--jsonl", "以 JSON Lines 输出运行事件")
     .option("--dry-run", "模拟运行", false);
@@ -67,6 +68,7 @@ async function handleTask(
     tmux?: boolean;
     parallel?: boolean;
     workspace?: string;
+    worktree?: boolean;
     config?: string;
     dryRun?: boolean;
     streams?: string;
@@ -83,6 +85,7 @@ async function handleTask(
     const config = loadConfig(opts.config);
     await startRepl({
       config,
+      worktree: opts.worktree,
       parallel: opts.parallel,
       workers: opts.workers
         ? parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers")
@@ -139,6 +142,7 @@ async function handleTask(
       mode,
       dryRun,
       jsonl: opts.jsonl,
+      worktree: opts.worktree,
     });
     if (outcome === "failed") process.exitCode = 1;
     return;
@@ -152,6 +156,7 @@ async function handleTask(
     mode,
     dryRun,
     jsonl: opts.jsonl,
+    worktree: opts.worktree,
   });
   if (outcome === "failed") process.exitCode = 1;
 }
@@ -299,12 +304,14 @@ function setupProgram(): void {
         .argument("<file>", "YAML 工作流")
         .option("--config <path>", "配置文件")
         .option("--workspace <path>", "工作目录")
+        .option("--worktree", "在独立 Git worktree 中运行")
         .option("-w, --workers <n>", "最大并发数")
         .option("--dry-run", "模拟运行")
         .option("--jsonl", "以 JSON Lines 输出运行事件")
         .action(async (file: string, opts: {
           config?: string;
           workspace?: string;
+          worktree?: boolean;
           workers?: string;
           dryRun?: boolean;
           jsonl?: boolean;
@@ -320,6 +327,7 @@ function setupProgram(): void {
             mode: "ink",
             textOnly: true,
             jsonl: opts.jsonl,
+            worktree: opts.worktree,
             dryRun: effectiveDryRun(opts.dryRun),
           });
           if (outcome === "failed") process.exitCode = 1;

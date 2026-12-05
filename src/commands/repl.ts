@@ -14,6 +14,7 @@ export interface ReplSession {
   dryRun: boolean;
   mode: UiMode;
   workspace: string;
+  worktree: boolean;
   config: AppConfig;
 }
 
@@ -52,6 +53,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
     dryRun: initial?.dryRun ?? false,
     mode: initial?.mode ?? config.ui.mode,
     workspace: initial?.workspace ?? resolveWorkspace(process.cwd()),
+    worktree: initial?.worktree ?? false,
     config,
   };
 
@@ -106,6 +108,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
             goal: routing.goal,
             config: session.config,
             workspace: session.workspace,
+            worktree: session.worktree,
             maxConcurrent: session.workers,
             maxStreams: session.streams,
             mode: session.mode,
@@ -116,6 +119,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
             task: routing.goal,
             config: session.config,
             workspace: session.workspace,
+            worktree: session.worktree,
             maxConcurrent: session.workers,
             mode: session.mode,
             dryRun: effectiveDryRun(session.dryRun),
@@ -235,6 +239,7 @@ async function handleSlashCommand(
       console.log(chalk.dim(`  workers: ${session.workers} | streams: ${session.streams}`));
       console.log(chalk.dim(`  dry-run 开关: ${session.dryRun ? "开" : "关"} | 实际: ${effectiveDryRun(session.dryRun) ? "模拟" : "真实 API"}`));
       console.log(chalk.dim(`  workspace: ${session.workspace}\n`));
+      if (session.worktree) console.log(chalk.dim("  Git worktree: 开"));
       return "continue";
 
     case "clear":

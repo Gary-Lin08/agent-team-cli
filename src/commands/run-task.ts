@@ -13,6 +13,15 @@ import { runTmuxMode, runMultitaskTmuxMode } from "../tmux/launcher.js";
 import { attachTextMode, isInteractiveTTY } from "../ui/text-mode.js";
 import { attachJsonlMode, type RunMetadata } from "../ui/jsonl-mode.js";
 import { formatError } from "../lib/format-error.js";
+import { createIsolatedWorkspace } from "../workspace/git-worktree.js";
+
+function prepareWorkspace(opts: { workspace: string; worktree?: boolean; jsonl?: boolean }) {
+  const worktree = opts.worktree ? createIsolatedWorkspace(opts.workspace) : undefined;
+  if (worktree && !opts.jsonl) {
+    console.log(`Git worktree ${worktree.root} (${worktree.branch})`);
+  }
+  return { workspace: worktree?.workspace ?? opts.workspace, worktree };
+}
 
 async function runHeadless(
   bus: EventBus,
@@ -45,10 +54,12 @@ export interface RunOptions {
   plan?: TaskPlan;
   textOnly?: boolean;
   jsonl?: boolean;
+  worktree?: boolean;
 }
 
 export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
-  const { task, config, workspace, maxConcurrent, mode, dryRun } = opts;
+  const { task, config, maxConcurrent, mode, dryRun } = opts;
+  const { workspace, worktree } = prepareWorkspace(opts);
 
   if (!getApiKey() && !dryRun) {
     console.warn(
@@ -82,7 +93,7 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
 
   if (opts.jsonl || opts.textOnly || !isInteractiveTTY()) {
     return runHeadless(bus, {
-      mode: "pipeline", workspace, dryRun: dryRun || !getApiKey(),
+      mode: "pipeline", workspace, worktree, dryRun: dryRun || !getApiKey(),
     }, () => director.run(runOpts), opts.jsonl);
   }
 
@@ -107,11 +118,13 @@ export interface MultitaskRunOptions {
   mode: UiMode;
   dryRun: boolean;
   jsonl?: boolean;
+  worktree?: boolean;
 }
 
 export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOutcome> {
-  const { goal, config, workspace, maxConcurrent, maxStreams, mode, dryRun } =
+  const { goal, config, maxConcurrent, maxStreams, mode, dryRun } =
     opts;
+  const { workspace, worktree } = prepareWorkspace(opts);
 
   if (!getApiKey() && !dryRun) {
     console.warn(
@@ -155,7 +168,7 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOu
 
   if (opts.jsonl || !isInteractiveTTY()) {
     return runHeadless(bus, {
-      mode: "multitask", workspace, dryRun: dryRun || !getApiKey(),
+      mode: "multitask", workspace, worktree, dryRun: dryRun || !getApiKey(),
     }, () => coordinator.run(runOpts), opts.jsonl);
   }
 

@@ -2,19 +2,19 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const cli = join(root, "dist/cli.js");
 
-function run(args: string[], timeoutMs = 120_000): string {
+function run(args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync(process.execPath, [cli, ...args], {
     cwd: root,
     encoding: "utf-8",
-    timeout: timeoutMs,
-    env: { ...process.env, CURSOR_API_KEY: "" },
+    timeout: 120_000,
+    env: { ...process.env, ...env, CURSOR_API_KEY: "" },
   });
 }
 
@@ -40,6 +40,8 @@ function readEvents(output: string) {
     dryRun?: boolean;
     outcome?: string;
     summary?: string;
+    workspace?: string;
+    worktree?: { root: string; branch: string; baseCommit: string };
   });
 }
 
@@ -145,6 +147,56 @@ runtime: { cwd: '.', settingSources: [] }
     ));
     assert.equal(events.at(-1)?.type, "done");
     assert.equal(events.at(-1)?.outcome, "succeeded");
+  });
+
+  it("Git worktree 使用已提交的子目录并保留原工作区修改", () => {
+    const prefix = "agent-team-worktree-test-";
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+    try {
+      const repo = join(dir, "source repo");
+      const workspace = join(repo, "module");
+      const home = join(dir, "test-home");
+      mkdirSync(workspace, { recursive: true });
+      mkdirSync(home);
+      const env = { ...process.env, HOME: home, USERPROFILE: home };
+      const git = (cwd: string, ...args: string[]) => execFileSync("git", [
+        "-C", cwd,
+        "-c", "user.name=Agent Team Tests",
+        "-c", "user.email=test@example.invalid",
+        "-c", "commit.gpgsign=false",
+        ...args,
+      ], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+      git(repo, "init", "-q");
+      const tracked = join(workspace, "tracked.txt");
+      writeFileSync(tracked, "committed content");
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "fixture");
+      const head = git(repo, "rev-parse", "HEAD");
+      writeFileSync(tracked, "staged content");
+      git(repo, "add", ".");
+      writeFileSync(tracked, "local content");
+      writeFileSync(join(workspace, "scratch.txt"), "untracked content");
+      const changes = git(repo, "status", "--short");
+
+      const [start] = readEvents(run([
+        "run", "Check the worktree fixture", "--workspace", workspace,
+        "--dry-run", "--jsonl", "--worktree",
+      ], env));
+
+      assert.ok(start.worktree);
+      assert.equal(start.workspace, join(start.worktree.root, "module"));
+      assert.equal(start.worktree.baseCommit, head);
+      assert.equal(git(start.worktree.root, "branch", "--show-current"), start.worktree.branch);
+      assert.equal(readFileSync(join(start.workspace, "tracked.txt"), "utf8"), "committed content");
+      assert.equal(existsSync(join(start.workspace, "scratch.txt")), false);
+      assert.equal(readFileSync(tracked, "utf8"), "local content");
+      assert.equal(git(repo, "status", "--short"), changes);
+    } finally {
+      if (dirname(dir) === realpathSync(tmpdir()) && basename(dir).startsWith(prefix)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 
   it("拒绝包含未知依赖的 YAML 工作流", () => {

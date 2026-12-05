@@ -214,6 +214,16 @@ agent-team workflow run examples/review-workflow.yaml --dry-run --jsonl > run.js
 
 Each record has `version: 1`, `runId`, a one-based `sequence`, and a `type`. The first record is `run:start` and identifies the workspace, run mode and dry-run setting. Look for `panel:status` to track tasks by ID and `progress` for counts. The last record of a completed run is `done`, with `summary` and `outcome` (`succeeded` or `failed`). A failed run exits with status `1`. Command-line and file validation can fail on `stderr` before a run starts.
 
+### Isolated Git checkout
+
+Pass `--worktree` to start from the current commit in a fresh Git worktree. All workers in one run share that checkout. The source checkout retains its staged, unstaged and untracked changes. Choose a working directory tracked in `HEAD`, then install any runtime dependencies or configure local settings needed in the new checkout.
+
+```sh
+agent-team workflow run examples/review-workflow.yaml --workspace . --worktree --dry-run
+```
+
+The CLI reports the checkout path and branch. With `--jsonl`, these appear under `worktree` in `run:start`. Inspect the checkout with `git -C <path> status` or open it in your editor. Worktrees stay available after the run and can be removed with `git worktree remove <path>` once reviewed. They isolate repository edits from the original checkout and share the machine's runtime permissions.
+
 ## Two run modes
 
 | Mode | Triggered by | Best for |
