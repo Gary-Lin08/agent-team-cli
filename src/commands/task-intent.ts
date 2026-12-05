@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 /** 任务里是否暗示要用 Multitask 并行模式 */
@@ -21,26 +22,30 @@ export function extractWorkspaceFromPrompt(text: string): {
   cleaned: string;
   workspace?: string;
 } {
-  // 绝对路径：/Users、/home、/tmp、~/ 等
   const patterns = [
     /(\/Users\/[^\n,，;；]+)/,
     /(\/home\/[^\n,，;；]+)/,
     /(\/(?:opt|var|tmp|Volumes|mnt|workspace|projects)\/[^\n,，;；]+)/,
-    /(~\/[^\n,，;；]+)/,
+    /(~[\\/][^\n,，;；]*)/,
   ];
+  if (process.platform === "win32") {
+    patterns.unshift(/((?:[a-z]:[\\/]|\\\\)[^\n,，;；]*)/i);
+  }
 
   for (const re of patterns) {
     const m = text.match(re);
     if (!m) continue;
-    let workspace = m[1].trim();
-    if (workspace.startsWith("~")) {
-      workspace = resolve(process.env.HOME ?? "", workspace.slice(1));
-    } else {
-      workspace = resolve(workspace);
-    }
-    if (existsSync(workspace)) {
-      const cleaned = text.replace(m[0], "").replace(/\s+/g, " ").trim();
-      return { cleaned, workspace };
+    const path = m[1].trim();
+    const workspace = path.startsWith("~")
+      ? resolve(homedir(), path.slice(2))
+      : resolve(path);
+    try {
+      if (statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+        const cleaned = text.replace(m[0], "").replace(/\s+/g, " ").trim();
+        return { cleaned, workspace };
+      }
+    } catch {
+      // 路径不可访问时，保留原始任务文本。
     }
   }
 

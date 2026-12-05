@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { LandingPage } from '@/pages/LandingPage'
 
@@ -14,11 +14,12 @@ function renderLanding() {
 describe('LandingPage 集成', () => {
   it('渲染 Navbar 导航链接', () => {
     renderLanding()
-    expect(screen.getByRole('link', { name: /ChatGPT/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '功能' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '定价' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '免费试用' })).toBeInTheDocument()
+    const nav = within(screen.getByRole('navigation'))
+    expect(nav.getByRole('link', { name: /ChatGPT/i })).toBeInTheDocument()
+    expect(nav.getByRole('link', { name: '功能' })).toBeInTheDocument()
+    expect(nav.getByRole('link', { name: '定价' })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '登录' })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: '免费试用' })).toBeInTheDocument()
   })
 
   it('渲染 Hero 区块', () => {
