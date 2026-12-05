@@ -18,6 +18,18 @@ function run(args: string[], timeoutMs = 120_000): string {
   });
 }
 
+function withYaml(content: string, check: (path: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "agent-team-test-"));
+  const path = join(dir, "input.yaml");
+  try {
+    writeFileSync(path, content);
+    check(path);
+  } finally {
+    rmSync(path, { force: true });
+    rmdirSync(dir);
+  }
+}
+
 describe("CLI E2E", () => {
   it("T1-1: doctor 可运行", () => {
     let code = 0;
@@ -73,15 +85,12 @@ describe("CLI E2E", () => {
   });
 
   it("没有可执行角色时 Boss 和 Multitask 返回失败", () => {
-    const dir = mkdtempSync(join(tmpdir(), "agent-team-test-"));
-    const configPath = join(dir, "config.yaml");
-    writeFileSync(configPath, `
+    withYaml(`
 workers: { maxConcurrent: 2, defaultModel: composer-2.5 }
 roles: { enabled: [] }
 ui: { mode: ink, refreshMs: 100, logLines: 10 }
 runtime: { cwd: '.', settingSources: [] }
-`);
-    try {
+`, (configPath) => {
       for (const mode of ["run", "multitask"]) {
         assert.throws(
           () => run([mode, "测试空角色配置", "--dry-run", "--config", configPath]),
@@ -93,10 +102,41 @@ runtime: { cwd: '.', settingSources: [] }
           },
         );
       }
-    } finally {
-      rmSync(configPath, { force: true });
-      rmdirSync(dir);
-    }
+    });
+  });
+
+  it("验证并执行仓库中的 YAML 工作流", () => {
+    const example = join(root, "examples/review-workflow.yaml");
+    const plan = run(["workflow", "validate", example]);
+    assert.match(plan, /describe \(architect\), review \(reviewer\)/);
+    assert.match(plan, /verify \(qa\)/);
+
+    const output = run(["workflow", "run", example, "--dry-run"]);
+    assert.match(output, /使用工作流文件中的任务计划/);
+    assert.match(output, /\[verify\] 状态 → done/);
+    assert.doesNotMatch(output, /task-architect/);
+  });
+
+  it("拒绝包含未知依赖的 YAML 工作流", () => {
+    withYaml(`
+version: 1
+goal: Review the example change
+tasks:
+  - id: verify
+    role: qa
+    prompt: Check the tests
+    dependsOn: [missing]
+`, (path) => {
+      assert.throws(
+        () => run(["workflow", "validate", path]),
+        (err: unknown) => {
+          const failure = err as { status: number; stderr: string };
+          assert.equal(failure.status, 1);
+          assert.match(failure.stderr, /verify.*missing/);
+          return true;
+        },
+      );
+    });
   });
 
   it("T2-4: 拒绝无效任务 q（exit 2）", () => {

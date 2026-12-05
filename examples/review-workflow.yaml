@@ -1,0 +1,14 @@
+version: 1
+goal: Review the latest change and verify the affected behavior
+summary: Independent review followed by a focused verification run
+tasks:
+  - id: describe
+    role: architect
+    prompt: Identify the changed behavior and describe its expected inputs and outputs.
+  - id: review
+    role: reviewer
+    prompt: Review the changed files for correctness and regressions. Report file locations for each finding.
+  - id: verify
+    role: qa
+    dependsOn: [describe, review]
+    prompt: Run the existing tests for the affected behavior. Report the test commands, results, and any remaining coverage gaps.

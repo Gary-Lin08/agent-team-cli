@@ -15,7 +15,7 @@ export interface TaskPlan {
 
 const TASK_JSON_RE = /```(?:json)?\s*([\s\S]*?)```/;
 const nonEmptyText = z.string().trim().min(1);
-const taskPlanSchema = z.object({
+export const taskPlanSchema = z.object({
   tasks: z.array(z.object({
     id: nonEmptyText,
     role: z.custom<RoleId>(

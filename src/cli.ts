@@ -34,6 +34,8 @@ import { parsePositiveInt } from "./lib/positive-integer.js";
 import { getConfiguredRipgrepPath } from "./lib/sdk-init.js";
 import { printClarifyAndExit } from "./validation/clarify-template.js";
 import { validateUserTask } from "./validation/task-validator.js";
+import { topologicalBatches } from "./boss/task-schema.js";
+import { loadWorkflow } from "./workflows/workflow-file.js";
 
 const packageJson = JSON.parse(
   readFileSync(
@@ -272,6 +274,50 @@ function setupProgram(): void {
   ).action(async (goalParts: string[], opts) => {
     await handleTask(goalParts, { ...opts, parallel: true }, true);
   });
+
+  program
+    .command("workflow")
+    .description("验证及运行版本化 YAML 工作流")
+    .addCommand(
+      new Command("validate")
+        .argument("<file>", "YAML 工作流")
+        .option("--config <path>", "配置文件")
+        .action((file: string, opts: { config?: string }) => {
+          const workflow = loadWorkflow(file, loadConfig(opts.config));
+          console.log(`工作流有效 · ${workflow.goal}`);
+          for (const batch of topologicalBatches(workflow.tasks)) {
+            console.log(`  ${batch.map((task) => `${task.id} (${task.role})`).join(", ")}`);
+          }
+        }),
+    )
+    .addCommand(
+      new Command("run")
+        .argument("<file>", "YAML 工作流")
+        .option("--config <path>", "配置文件")
+        .option("--workspace <path>", "工作目录")
+        .option("-w, --workers <n>", "最大并发数")
+        .option("--dry-run", "模拟运行")
+        .action(async (file: string, opts: {
+          config?: string;
+          workspace?: string;
+          workers?: string;
+          dryRun?: boolean;
+        }) => {
+          const config = loadConfig(opts.config);
+          const workflow = loadWorkflow(file, config);
+          const outcome = await executeRun({
+            task: workflow.goal,
+            plan: workflow,
+            config,
+            workspace: resolveWorkspace(opts.workspace),
+            maxConcurrent: parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers"),
+            mode: "ink",
+            textOnly: true,
+            dryRun: effectiveDryRun(opts.dryRun),
+          });
+          if (outcome === "failed") process.exitCode = 1;
+        }),
+    );
 
   program
     .command("doctor")

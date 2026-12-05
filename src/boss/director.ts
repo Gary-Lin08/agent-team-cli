@@ -21,6 +21,7 @@ export interface DirectorOptions {
   bus: EventBus;
   dryRun?: boolean;
   maxConcurrent?: number;
+  plan?: TaskPlan;
 }
 
 export class Director {
@@ -51,7 +52,10 @@ export class Director {
     bus.emitEvent({ type: "boss:log", line: `收到任务: ${userTask}` });
 
     let plan: TaskPlan;
-    if (dryRun || !apiKey) {
+    if (options.plan) {
+      plan = options.plan;
+      bus.emitEvent({ type: "boss:log", line: "使用工作流文件中的任务计划" });
+    } else if (dryRun || !apiKey) {
       plan = buildDefaultPlan(userTask);
       bus.emitEvent({
         type: "boss:log",

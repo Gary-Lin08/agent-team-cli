@@ -5,6 +5,7 @@ import type { AppConfig, UiMode } from "../config.js";
 import { getApiKey } from "../config.js";
 import { EventBus, type RunOutcome } from "../events/bus.js";
 import { Director } from "../boss/director.js";
+import type { TaskPlan } from "../boss/task-schema.js";
 import { MultitaskCoordinator } from "../multitask/coordinator.js";
 import { App } from "../ui/App.js";
 import { MultitaskApp } from "../ui/MultitaskApp.js";
@@ -18,6 +19,8 @@ export interface RunOptions {
   maxConcurrent: number;
   mode: UiMode;
   dryRun: boolean;
+  plan?: TaskPlan;
+  textOnly?: boolean;
 }
 
 export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
@@ -35,33 +38,28 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
   config.ui.mode = mode;
 
   const bus = new EventBus();
+  const runOpts = {
+    userTask: task,
+    config,
+    workspace,
+    bus,
+    dryRun,
+    maxConcurrent,
+    plan: opts.plan,
+  };
 
   if (mode === "tmux") {
-    const summary = await runTmuxMode({
-      userTask: task,
-      config,
-      workspace,
-      bus,
-      dryRun,
-      maxConcurrent,
-    });
+    const summary = await runTmuxMode(runOpts);
     console.log(summary.slice(0, 1000));
     return bus.getOutcome();
   }
 
   const director = new Director();
 
-  if (!isInteractiveTTY()) {
+  if (opts.textOnly || !isInteractiveTTY()) {
     const detach = attachTextMode(bus);
     try {
-      await director.run({
-        userTask: task,
-        config,
-        workspace,
-        bus,
-        dryRun,
-        maxConcurrent,
-      });
+      await director.run(runOpts);
     } finally {
       detach();
     }
@@ -76,17 +74,7 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
     }),
   );
 
-  await Promise.all([
-    director.run({
-      userTask: task,
-      config,
-      workspace,
-      bus,
-      dryRun,
-      maxConcurrent,
-    }),
-    waitUntilExit(),
-  ]);
+  await Promise.all([director.run(runOpts), waitUntilExit()]);
   return bus.getOutcome();
 }
 

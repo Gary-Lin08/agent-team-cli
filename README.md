@@ -189,6 +189,21 @@ A valid task needs at least 3 characters and can't be a placeholder such as `q`,
 | `--tmux` | Use tmux split panes (requires tmux) |
 | `-m, --mode ink\|tmux` | UI mode |
 
+## Versioned workflows
+
+Save a workflow alongside your project's code when the same roles and dependencies should run each time. Start with [the review workflow](examples/review-workflow.yaml).
+
+```sh
+agent-team workflow validate examples/review-workflow.yaml
+agent-team workflow run examples/review-workflow.yaml --dry-run --workers 2
+```
+
+Version `1` requires a `goal` and a list of `tasks`. Each task has an `id`, a `role` from `agent-team roles list` (excluding the two coordinator roles), and a `prompt`. `dependsOn` lists predecessor IDs and defaults to `[]`. `summary` is optional. Validation prints the execution stages and rejects duplicate IDs, unknown prerequisites, cycles, and roles disabled in the selected configuration.
+
+`workflow run` uses the terminal text interface and accepts `--workspace` and `--config`. It uses the file's task plan directly. If a worker fails, dependent tasks are blocked and independent tasks still run. The CLI exits with status `1` on failure. A run without a Cursor API key simulates worker execution.
+
+[Competitive review and product roadmap](docs/competitive-review.md)
+
 ## Two run modes
 
 | Mode | Triggered by | Best for |
