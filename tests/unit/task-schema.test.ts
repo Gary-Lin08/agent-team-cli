@@ -17,6 +17,23 @@ describe("task-schema", () => {
     assert.equal(plan!.tasks[0].role, "architect");
   });
 
+  it("拒绝重复 ID、未知角色、无效依赖、缺失依赖和循环", () => {
+    const task = { id: "a", role: "architect", prompt: "分析" };
+    const invalidPlans = [
+      [task, task],
+      [{ ...task, role: "unknown" }],
+      [{ ...task, dependsOn: "b" }],
+      [{ ...task, dependsOn: ["missing"] }],
+      [
+        { ...task, dependsOn: ["b"] },
+        { ...task, id: "b", dependsOn: ["a"] },
+      ],
+    ];
+    for (const tasks of invalidPlans) {
+      assert.equal(parseTaskPlan(JSON.stringify({ tasks })), null);
+    }
+  });
+
   it("T5-2: 拓扑分批 — 有依赖", () => {
     const batches = topologicalBatches([
       { id: "a", role: "architect", prompt: "x", dependsOn: [] },

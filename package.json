@@ -16,13 +16,13 @@
     "PLUGIN.md"
   ],
   "scripts": {
-    "build": "tsc && chmod +x dist/cli.js",
+    "build": "tsc && node -e \"if (process.platform !== 'win32') require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "dev": "tsx src/cli.ts",
     "start": "node dist/cli.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --import tsx --test tests/unit/*.test.ts",
-    "test:e2e": "node --import tsx --test tests/e2e/*.test.ts",
+    "test:e2e": "npm run build && node --import tsx --test tests/e2e/*.test.ts",
     "install:global": "npm run build && node dist/cli.js install",
     "plugin:install": "npm run build && node dist/cli.js plugin install",
     "prepublishOnly": "npm run build",

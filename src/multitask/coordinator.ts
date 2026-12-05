@@ -4,6 +4,7 @@ import { getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
 import type { EventBus } from "../events/bus.js";
 import { runWorkerViaSdk } from "../workers/runner.js";
 import { sleep } from "../lib/sleep.js";
+import { requirePositiveInteger } from "../lib/positive-integer.js";
 import { resolveMultitaskWorkerMode } from "./concurrency.js";
 import type { WorkerTask } from "../boss/task-schema.js";
 import {
@@ -31,9 +32,14 @@ export class MultitaskCoordinator {
   async run(options: MultitaskOptions): Promise<string> {
     const { goal, config, workspace, bus, dryRun } = options;
     const apiKey = getApiKey();
-    const maxConcurrent =
-      options.maxConcurrent ?? config.workers.maxConcurrent;
-    const maxStreams = options.maxStreams ?? config.multitask?.maxStreams ?? 6;
+    const maxConcurrent = requirePositiveInteger(
+      options.maxConcurrent ?? config.workers.maxConcurrent,
+      "并发数",
+    );
+    const maxStreams = requirePositiveInteger(
+      options.maxStreams ?? config.multitask?.maxStreams ?? 6,
+      "multitask.maxStreams",
+    );
 
     this.initCoordinatorPanel(bus, goal);
 
@@ -228,18 +234,22 @@ export class MultitaskCoordinator {
     const running: Promise<void>[] = [];
     let completed = 0;
     const total = streams.length;
-    const staggerMs = config.multitask?.staggerMs ?? 2000;
+    const isDryRun = ctx.dryRun || !ctx.apiKey;
+    const staggerMs = isDryRun ? 0 : (config.multitask?.staggerMs ?? 2000);
     const cooldownMs = config.multitask?.cooldownMs ?? 3000;
     const maxRetries = config.multitask?.maxRetries ?? 1;
     const workerMode = resolveMultitaskWorkerMode(config);
+    let nextLaunch = Promise.resolve();
     let lastLaunchAt = 0;
 
-    const waitStagger = async () => {
+    const waitStagger = () => {
       if (staggerMs <= 0) return;
-      const now = Date.now();
-      const waitFor = Math.max(0, lastLaunchAt + staggerMs - now);
-      if (waitFor > 0) await sleep(waitFor);
-      lastLaunchAt = Date.now();
+      nextLaunch = nextLaunch.then(async () => {
+        const waitFor = lastLaunchAt + staggerMs - Date.now();
+        if (waitFor > 0) await sleep(waitFor);
+        lastLaunchAt = Date.now();
+      });
+      return nextLaunch;
     };
 
     const runOne = async (stream: MultitaskPlan["streams"][0]) => {
@@ -291,7 +301,7 @@ export class MultitaskCoordinator {
         };
       }
 
-      if (cooldownMs > 0 && !ctx.dryRun && ctx.apiKey) {
+      if (cooldownMs > 0 && !isDryRun) {
         ctx.bus.emitEvent({
           type: "coordinator:log",
           line: `冷却 ${cooldownMs}ms 后启动下一路...`,

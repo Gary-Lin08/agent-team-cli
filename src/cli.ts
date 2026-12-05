@@ -30,6 +30,7 @@ import { startRepl } from "./commands/repl.js";
 import { routeTask } from "./commands/task-intent.js";
 import { findAgentCli, findTmux } from "./tmux/launcher.js";
 import { formatError } from "./lib/format-error.js";
+import { parsePositiveInt } from "./lib/positive-integer.js";
 import { getConfiguredRipgrepPath } from "./lib/sdk-init.js";
 import { printClarifyAndExit } from "./validation/clarify-template.js";
 import { validateUserTask } from "./validation/task-validator.js";
@@ -55,15 +56,6 @@ function sharedOpts(cmd: Command) {
     .option("--dry-run", "模拟运行", false);
 }
 
-function parsePositiveInt(value: string | undefined, fallback: number): number {
-  if (!value) return fallback;
-  const n = parseInt(value, 10);
-  if (Number.isNaN(n) || n < 1) {
-    throw new Error(`无效数字: ${value}`);
-  }
-  return n;
-}
-
 async function handleTask(
   promptParts: string[],
   opts: {
@@ -86,14 +78,16 @@ async function handleTask(
     }
     const config = loadConfig(opts.config);
     await startRepl({
+      config,
       parallel: opts.parallel,
       workers: opts.workers
-        ? parsePositiveInt(opts.workers, config.workers.maxConcurrent)
+        ? parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers")
         : undefined,
       streams: opts.streams
         ? parsePositiveInt(
             opts.streams,
             config.multitask?.maxStreams ?? 6,
+            "--streams",
           )
         : undefined,
       dryRun: opts.dryRun ?? false,
@@ -117,7 +111,7 @@ async function handleTask(
   const useParallel = routing.useParallel;
   const maxConcurrent = useParallel
     ? resolveMultitaskConcurrency(config, opts.workers)
-    : parsePositiveInt(opts.workers, config.workers.maxConcurrent);
+    : parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers");
   const mode: UiMode = opts.tmux ? "tmux" : ((opts.mode as UiMode) ?? config.ui.mode);
   const dryRun = effectiveDryRun(opts.dryRun ?? false);
 
@@ -136,6 +130,7 @@ async function handleTask(
       maxStreams: parsePositiveInt(
         opts.streams,
         config.multitask?.maxStreams ?? 6,
+        "--streams",
       ),
       mode,
       dryRun,
@@ -303,9 +298,9 @@ function setupProgram(): void {
         process.exit(1);
       }
       const code = await runSdkTest({
-        count: parsePositiveInt(opts.count, 3),
+        count: parsePositiveInt(opts.count, 3, "--count"),
         mode: opts.mode as "prompt" | "agent" | "both",
-        delayMs: parsePositiveInt(opts.delay, 3000),
+        delayMs: parsePositiveInt(opts.delay, 3000, "--delay"),
       });
       process.exit(code);
     });

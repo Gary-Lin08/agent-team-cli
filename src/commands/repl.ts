@@ -4,6 +4,7 @@ import type { AppConfig, UiMode } from "../config.js";
 import { getApiKey, loadConfig, resolveWorkspace, effectiveDryRun } from "../config.js";
 import { executeMultitask, executeRun } from "./run-task.js";
 import { routeTask } from "./task-intent.js";
+import { parsePositiveInt } from "../lib/positive-integer.js";
 import { printSlashMenu, readReplLine } from "./slash-menu.js";
 
 export interface ReplSession {
@@ -43,7 +44,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
     return;
   }
 
-  const config = loadConfig();
+  const config = initial?.config ?? loadConfig();
   const session: ReplSession = {
     parallel: initial?.parallel ?? false,
     workers: initial?.workers ?? config.workers.maxConcurrent,
@@ -171,10 +172,11 @@ async function handleSlashCommand(
     case "workers":
     case "w":
       if (arg) {
-        const n = parseInt(arg, 10);
-        if (!Number.isNaN(n) && n > 0) {
-          session.workers = n;
-          console.log(chalk.green(`✓ workers = ${n}`));
+        try {
+          session.workers = parsePositiveInt(arg, session.workers, "/workers");
+          console.log(chalk.green(`✓ workers = ${session.workers}`));
+        } catch (err) {
+          console.error(chalk.red(String(err)));
         }
       } else {
         console.log(chalk.dim(`workers = ${session.workers}`));
@@ -184,10 +186,11 @@ async function handleSlashCommand(
     case "streams":
     case "s":
       if (arg) {
-        const n = parseInt(arg, 10);
-        if (!Number.isNaN(n) && n > 0) {
-          session.streams = n;
-          console.log(chalk.green(`✓ streams = ${n}`));
+        try {
+          session.streams = parsePositiveInt(arg, session.streams, "/streams");
+          console.log(chalk.green(`✓ streams = ${session.streams}`));
+        } catch (err) {
+          console.error(chalk.red(String(err)));
         }
       } else {
         console.log(chalk.dim(`streams = ${session.streams}`));

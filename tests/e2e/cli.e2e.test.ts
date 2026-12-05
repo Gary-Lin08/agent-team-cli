@@ -1,4 +1,4 @@
-import { describe, it, before } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -17,10 +17,6 @@ function run(args: string[], timeoutMs = 120_000): string {
 }
 
 describe("CLI E2E", () => {
-  before(() => {
-    execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
-  });
-
   it("T1-1: doctor 可运行", () => {
     let code = 0;
     try {
@@ -58,6 +54,20 @@ describe("CLI E2E", () => {
   it("T2-2: 默认命令省略 run", () => {
     const out = run(["测试默认命令", "--dry-run"]);
     assert.match(out, /Boss|dry-run/);
+  });
+
+  it("Boss 和 Multitask 拒绝无效的并发参数", () => {
+    for (const mode of ["run", "multitask"]) {
+      assert.throws(
+        () => run([mode, "测试并发参数", "--dry-run", "--workers", "2.5"]),
+        (err: unknown) => {
+          const failure = err as { status: number; stderr: string };
+          assert.equal(failure.status, 1);
+          assert.match(failure.stderr, /--workers 必须是正整数/);
+          return true;
+        },
+      );
+    }
   });
 
   it("T2-4: 拒绝无效任务 q（exit 2）", () => {

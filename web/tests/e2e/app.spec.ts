@@ -1,12 +1,17 @@
 import { test, expect } from '@playwright/test'
 
 test.describe('落地页 /', () => {
-  test('各区块正常渲染', async ({ page }) => {
+  test('各区块正常渲染', async ({ page, viewport }) => {
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '有什么可以帮忙的？' })).toBeVisible()
     await expect(page.getByRole('heading', { name: '强大功能' })).toBeVisible()
     await expect(page.getByText('© 2026 OpenAI Clone Project. Demo only.')).toBeVisible()
-    await expect(page.getByRole('button', { name: '免费试用' })).toBeVisible()
+    if ((viewport?.width ?? 1280) >= 768) {
+      await expect(page.getByRole('button', { name: '免费试用' })).toBeVisible()
+    } else {
+      await page.getByRole('button', { name: '打开菜单' }).click()
+      await expect(page.getByRole('button', { name: '登录' })).toBeVisible()
+    }
   })
 
   test('Hero CTA 跳转聊天页', async ({ page }) => {
@@ -40,7 +45,7 @@ test.describe('聊天页 /chat', () => {
     const textarea = page.getByPlaceholder('询问任何问题')
     await textarea.fill('你好')
     await page.getByLabel('发送消息').click()
-    await expect(page.getByText('你好')).toBeVisible()
+    await expect(page.getByRole('main').getByText('你好', { exact: true })).toBeVisible()
     await expect(page.getByText(/ChatGPT 演示助手|界面复刻 Demo/)).toBeVisible({ timeout: 5000 })
   })
 
@@ -52,14 +57,17 @@ test.describe('聊天页 /chat', () => {
     const value = await textarea.inputValue()
     expect(value).toContain('\n')
     await textarea.press('Enter')
-    await expect(page.getByText('line1')).toBeVisible()
+    await expect(page.getByRole('main').getByText('line1 line2', { exact: true })).toBeVisible()
   })
 
-  test('新对话清空当前视图', async ({ page }) => {
+  test('新对话清空当前视图', async ({ page, viewport }) => {
     test.setTimeout(15000)
     await page.getByPlaceholder('询问任何问题').fill('测试消息')
     await page.getByLabel('发送消息').click()
-    await expect(page.getByText('测试消息')).toBeVisible()
+    await expect(page.getByRole('main').getByText('测试消息', { exact: true })).toBeVisible()
+    if ((viewport?.width ?? 1280) < 1024) {
+      await page.getByRole('button', { name: '打开侧边栏' }).click()
+    }
     await page.getByRole('button', { name: '新对话' }).click()
     await expect(page.getByText('今天有什么可以帮到你？')).toBeVisible()
   })
@@ -68,18 +76,15 @@ test.describe('聊天页 /chat', () => {
 test.describe('主题切换', () => {
   test('dark/light 切换并持久化', async ({ page }) => {
     await page.goto('/')
-    const toggle = page.getByLabel(/切换到浅色模式|切换到深色模式/)
-    await toggle.click()
-    const themeAfterToggle = await page.evaluate(() =>
-      document.documentElement.getAttribute('data-theme'),
-    )
-    expect(['light', 'dark']).toContain(themeAfterToggle)
+    const toggle = page.getByRole('button', { name: /切换到浅色模式|切换到深色模式/ })
+    const root = page.locator('html')
+    await expect(root).toHaveAttribute('data-theme', /^(light|dark)$/)
+    const themeAfterToggle = (await root.getAttribute('data-theme')) === 'dark' ? 'light' : 'dark'
 
+    await toggle.click()
+    await expect(root).toHaveAttribute('data-theme', themeAfterToggle)
     await page.reload()
-    const themeAfterReload = await page.evaluate(() =>
-      document.documentElement.getAttribute('data-theme'),
-    )
-    expect(themeAfterReload).toBe(themeAfterToggle)
+    await expect(root).toHaveAttribute('data-theme', themeAfterToggle)
   })
 })
 

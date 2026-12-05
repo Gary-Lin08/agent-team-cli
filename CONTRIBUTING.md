@@ -12,7 +12,7 @@
 ## 快速开始
 
 ```bash
-git clone https://github.com/M1stake/agent-team-cli.git
+git clone https://github.com/Gary-Lin08/agent-team-cli.git
 cd agent-team-cli
 npm install
 npm run build
