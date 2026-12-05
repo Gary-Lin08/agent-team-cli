@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
+import { z } from "zod";
 
 export type RoleId =
   | "architect"
@@ -15,6 +16,14 @@ export type SpecialRoleId = "boss" | "multitask-coordinator";
 export type AnyRoleId = RoleId | SpecialRoleId;
 
 export type UiMode = "ink" | "tmux";
+
+const commandBackendSchema = z.object({
+  executable: z.string().trim().min(1),
+  args: z.array(z.string()).optional(),
+  timeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),
+}).strict();
+
+export type CommandBackendConfig = z.infer<typeof commandBackendSchema>;
 
 export interface AppConfig {
   workers: {
@@ -32,6 +41,8 @@ export interface AppConfig {
   runtime: {
     cwd: string;
     settingSources: string[];
+    backend?: "cursor" | "command";
+    command?: CommandBackendConfig;
   };
   multitask?: {
     maxStreams: number;
@@ -76,6 +87,18 @@ export function loadConfig(configPath?: string): AppConfig {
     throw new Error(`配置文件不存在: ${path}`);
   }
   const raw = parseYaml(readFileSync(path, "utf-8")) as AppConfig;
+  const backend = raw.runtime?.backend;
+  if (backend !== undefined && backend !== "cursor" && backend !== "command") {
+    throw new Error(`未知 Agent 后端: ${backend}`);
+  }
+  if (backend === "command") {
+    const command = commandBackendSchema.safeParse(raw.runtime.command);
+    if (!command.success) {
+      const fields = command.error.issues.map((issue) => issue.path.join(".") || "command");
+      throw new Error(`runtime.command 配置无效: ${fields.join(", ")}`);
+    }
+    raw.runtime.command = command.data;
+  }
   return raw;
 }
 
@@ -128,8 +151,6 @@ export function isNodeVersionSupported(version = process.version): boolean {
   return true;
 }
 
-/** 是否走 dry-run：无 Key 强制模拟；有 Key 时仅看用户是否手动开启 */
-export function effectiveDryRun(userWantsDryRun = false): boolean {
-  if (!getApiKey()) return true;
-  return userWantsDryRun;
+export function effectiveDryRun(userWantsDryRun = false, config?: AppConfig): boolean {
+  return userWantsDryRun || (config?.runtime.backend !== "command" && !getApiKey());
 }

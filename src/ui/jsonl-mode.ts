@@ -6,6 +6,7 @@ export interface RunMetadata {
   mode: "pipeline" | "multitask";
   workspace: string;
   dryRun: boolean;
+  backend: "cursor" | "command";
   worktree?: IsolatedWorkspace;
   checkpoint?: { path: string; resumedFrom?: string };
 }

@@ -1,8 +1,9 @@
-import { Agent, CursorAgentError } from "@cursor/sdk";
+import { CursorAgentError } from "@cursor/sdk";
 import type { AppConfig } from "../config.js";
-import { getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
+import { effectiveDryRun, getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
 import type { EventBus } from "../events/bus.js";
-import { runWorkerViaSdk } from "../workers/runner.js";
+import { runWorkerTask } from "../workers/runner.js";
+import { promptBackend } from "../workers/backend.js";
 import { sleep } from "../lib/sleep.js";
 import { requirePositiveInteger } from "../lib/positive-integer.js";
 import { resolveMultitaskWorkerMode } from "./concurrency.js";
@@ -31,7 +32,8 @@ export class MultitaskCoordinator {
   private results = new Map<string, StreamResult>();
 
   async run(options: MultitaskOptions): Promise<string> {
-    const { goal, config, workspace, bus, dryRun } = options;
+    const { goal, config, workspace, bus } = options;
+    const dryRun = effectiveDryRun(options.dryRun, config);
     const results = new Map<string, StreamResult>();
     const worktrees = new Map<string, IsolatedWorkspace>();
     this.results = results;
@@ -54,7 +56,7 @@ export class MultitaskCoordinator {
     bus.emitEvent({ type: "coordinator:log", line: `Goal: ${goal}` });
 
     let plan: MultitaskPlan;
-    if (dryRun || !apiKey) {
+    if (dryRun) {
       plan = buildDefaultMultitaskPlan(goal, maxStreams);
       bus.emitEvent({
         type: "coordinator:log",
@@ -111,7 +113,7 @@ export class MultitaskCoordinator {
     });
     bus.emitEvent({
       type: "coordinator:log",
-      line: `模式: worker=${resolveMultitaskWorkerMode(config)}, 并发=${maxConcurrent}, streams=${plan.streams.length}`,
+      line: `模式: worker=${config.runtime.backend === "command" ? "command" : resolveMultitaskWorkerMode(config)}, 并发=${maxConcurrent}, streams=${plan.streams.length}`,
     });
 
     await this.runAllParallel(plan.streams, {
@@ -174,7 +176,7 @@ export class MultitaskCoordinator {
     goal: string,
     config: AppConfig,
     workspace: string,
-    apiKey: string,
+    apiKey: string | undefined,
     bus: EventBus,
     maxStreams: number,
   ): Promise<MultitaskPlan> {
@@ -185,19 +187,7 @@ export class MultitaskCoordinator {
 最多拆成 ${maxStreams} 条并行 stream。请输出 JSON 代码块。`;
 
     try {
-      const result = await Agent.prompt(prompt, {
-        apiKey,
-        model: { id: config.workers.defaultModel },
-        local: {
-          cwd: workspace,
-          settingSources: config.runtime.settingSources as never[],
-        },
-      });
-
-      const text =
-        typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result);
+      const text = await promptBackend(prompt, { config, workspace, apiKey });
 
       bus.emitEvent({
         type: "coordinator:log",
@@ -251,9 +241,9 @@ export class MultitaskCoordinator {
     const running: Promise<void>[] = [];
     let completed = 0;
     const total = streams.length;
-    const isDryRun = ctx.dryRun || !ctx.apiKey;
-    const staggerMs = isDryRun ? 0 : (config.multitask?.staggerMs ?? 2000);
-    const cooldownMs = config.multitask?.cooldownMs ?? 3000;
+    const useCursor = config.runtime.backend !== "command";
+    const staggerMs = ctx.dryRun ? 0 : (config.multitask?.staggerMs ?? (useCursor ? 2000 : 0));
+    const cooldownMs = config.multitask?.cooldownMs ?? (useCursor ? 3000 : 0);
     const maxRetries = config.multitask?.maxRetries ?? 1;
     const workerMode = resolveMultitaskWorkerMode(config);
     let nextLaunch = Promise.resolve();
@@ -294,7 +284,7 @@ export class MultitaskCoordinator {
             type: "panel:append", id: stream.id, line: `Git worktree ${worktree.workspace}`,
           });
         }
-        result = await runWorkerViaSdk(workerTask, {
+        result = await runWorkerTask(workerTask, {
           config: ctx.config,
           workspace: worktree?.workspace ?? ctx.workspace,
           bus: ctx.bus,
@@ -326,7 +316,7 @@ export class MultitaskCoordinator {
         };
       }
 
-      if (cooldownMs > 0 && !isDryRun) {
+      if (cooldownMs > 0 && !ctx.dryRun) {
         ctx.bus.emitEvent({
           type: "coordinator:log",
           line: `冷却 ${cooldownMs}ms 后启动下一路...`,
@@ -393,7 +383,7 @@ export class MultitaskCoordinator {
       return `## Multitask 失败\n\n${parts || "没有可执行的 stream，请检查已启用角色。"}`;
     }
 
-    if (dryRun || !apiKey) {
+    if (dryRun) {
       const summary = `## Multitask 完成（dry-run）\n\nGoal: ${goal}\n策略: ${plan.strategy}\n\n各 stream 产出:\n${parts}`;
       bus.emitEvent({
         type: "coordinator:log",
@@ -419,18 +409,7 @@ ${parts}
 请用中文输出最终汇总报告（不需要 JSON）。`;
 
     try {
-      const result = await Agent.prompt(summarizePrompt, {
-        apiKey,
-        model: { id: config.workers.defaultModel },
-        local: {
-          cwd: workspace,
-          settingSources: config.runtime.settingSources as never[],
-        },
-      });
-      const summary =
-        typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result);
+      const summary = await promptBackend(summarizePrompt, { config, workspace, apiKey });
       bus.emitEvent({
         type: "coordinator:log",
         line: "协调员已输出最终汇总",

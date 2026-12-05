@@ -241,6 +241,23 @@ Use `--isolate-streams` for independent parallel edits. It selects Multitask mod
 agent-team multitask "Review the parser and tests independently" --isolate-streams --dry-run --jsonl
 ```
 
+### Select an Agent backend
+
+The default backend uses the Cursor SDK. To use another local agent, copy `agent-team.config.yaml`, keep the existing settings, and set `runtime.backend` to `command`. The executable receives the prompt on stdin in the task's workspace. It should return the final text on stdout and exit nonzero on failure. Agent Team uses the same backend for planning, workers and summaries. For field definitions and flags, see the [Codex non-interactive CLI reference](https://learn.chatgpt.com/docs/non-interactive-mode).
+
+```yaml
+runtime:
+  cwd: "."
+  settingSources: []
+  backend: command
+  command:
+    executable: codex
+    args: [exec, --sandbox, workspace-write, "-"]
+    timeoutMs: 1800000
+```
+
+Use `--config ./your-config.yaml` and authenticate with the chosen tool using its own setup. For Windows, choose a native executable such as `codex.exe` or a Node executable followed by the absolute path of the CLI entry point. Use an explicit `--dry-run` to simulate work when a command backend is selected.
+
 ## Two run modes
 
 | Mode | Triggered by | Best for |

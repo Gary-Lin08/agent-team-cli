@@ -1,8 +1,9 @@
-import { Agent, CursorAgentError } from "@cursor/sdk";
+import { CursorAgentError } from "@cursor/sdk";
 import type { AppConfig } from "../config.js";
-import { getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
+import { effectiveDryRun, getApiKey, loadRolePrompt, ROLE_LABELS } from "../config.js";
 import type { EventBus } from "../events/bus.js";
-import { runWorkerViaSdk } from "../workers/runner.js";
+import { runWorkerTask } from "../workers/runner.js";
+import { promptBackend } from "../workers/backend.js";
 import { validateUserTask } from "../validation/task-validator.js";
 import { requirePositiveInteger } from "../lib/positive-integer.js";
 import type { CheckpointSession } from "../workflows/checkpoint.js";
@@ -29,10 +30,11 @@ export interface DirectorOptions {
 export class Director {
   private results = new Map<string, TaskResult>();
 
-  constructor(private readonly runWorker = runWorkerViaSdk) {}
+  constructor(private readonly runWorker = runWorkerTask) {}
 
   async run(options: DirectorOptions): Promise<string> {
-    const { userTask, config, workspace, bus, dryRun, checkpoint } = options;
+    const { userTask, config, workspace, bus, checkpoint } = options;
+    const dryRun = effectiveDryRun(options.dryRun, config);
     const results = new Map<string, TaskResult>();
     this.results = results;
     const validation = validateUserTask(userTask);
@@ -57,7 +59,7 @@ export class Director {
     if (options.plan) {
       plan = options.plan;
       bus.emitEvent({ type: "boss:log", line: "使用工作流文件中的任务计划" });
-    } else if (dryRun || !apiKey) {
+    } else if (dryRun) {
       plan = buildDefaultPlan(userTask);
       bus.emitEvent({
         type: "boss:log",
@@ -152,7 +154,7 @@ export class Director {
     userTask: string,
     config: AppConfig,
     workspace: string,
-    apiKey: string,
+    apiKey: string | undefined,
     bus: EventBus,
   ): Promise<TaskPlan> {
     const bossPrompt = loadRolePrompt("boss");
@@ -163,19 +165,7 @@ export class Director {
 请输出任务计划的 JSON 代码块。`;
 
     try {
-      const result = await Agent.prompt(planningPrompt, {
-        apiKey,
-        model: { id: config.workers.defaultModel },
-        local: {
-          cwd: workspace,
-          settingSources: config.runtime.settingSources as never[],
-        },
-      });
-
-      const text =
-        typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result);
+      const text = await promptBackend(planningPrompt, { config, workspace, apiKey });
 
       bus.emitEvent({ type: "boss:log", line: "Boss 已完成任务拆分" });
 
@@ -296,7 +286,7 @@ export class Director {
       return `## 任务失败\n\n${parts || "没有可执行的子任务，请检查已启用角色。"}`;
     }
 
-    if (dryRun || !apiKey) {
+    if (dryRun) {
       const summary = `## 任务完成（dry-run）\n\n用户需求: ${userTask}\n\n各角色产出:\n${parts}`;
       bus.emitEvent({ type: "boss:log", line: summary.split("\n")[0] ?? "" });
       return summary;
@@ -313,18 +303,7 @@ ${parts}
 请用中文输出最终总结（不需要 JSON）。`;
 
     try {
-      const result = await Agent.prompt(summarizePrompt, {
-        apiKey,
-        model: { id: config.workers.defaultModel },
-        local: {
-          cwd: workspace,
-          settingSources: config.runtime.settingSources as never[],
-        },
-      });
-      const summary =
-        typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result);
+      const summary = await promptBackend(summarizePrompt, { config, workspace, apiKey });
       bus.emitEvent({ type: "boss:log", line: "Boss 已输出最终总结" });
       return summary;
     } catch {

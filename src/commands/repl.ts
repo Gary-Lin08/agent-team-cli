@@ -1,7 +1,7 @@
 import { stdin, stdout } from "node:process";
 import chalk from "chalk";
 import type { AppConfig, UiMode } from "../config.js";
-import { getApiKey, loadConfig, resolveWorkspace, effectiveDryRun } from "../config.js";
+import { loadConfig, resolveWorkspace, effectiveDryRun } from "../config.js";
 import { executeMultitask, executeRun } from "./run-task.js";
 import { routeTask } from "./task-intent.js";
 import { parsePositiveInt } from "../lib/positive-integer.js";
@@ -22,14 +22,14 @@ export interface ReplSession {
 function banner(session: ReplSession): void {
   console.log();
   console.log(chalk.bold.cyan("agent-team") + chalk.dim(" · 多 Agent 并行分屏"));
-  const dry = effectiveDryRun(session.dryRun);
+  const dry = effectiveDryRun(session.dryRun, session.config);
   let modeLabel: string;
-  if (!getApiKey()) {
+  if (dry && !session.dryRun) {
     modeLabel = "dry-run（无 Key）";
   } else if (dry) {
     modeLabel = "dry-run（手动开启）";
   } else {
-    modeLabel = "真实 API";
+    modeLabel = session.config.runtime.backend === "command" ? "命令后端" : "Cursor API";
   }
   console.log(
     chalk.dim(
@@ -59,7 +59,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
     config,
   };
 
-  if (!getApiKey()) {
+  if (effectiveDryRun(false, config)) {
     console.log(
       chalk.yellow("未设置 CURSOR_API_KEY，将以 dry-run 运行。export 后无需重启即可生效。"),
     );
@@ -115,7 +115,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
             maxConcurrent: session.workers,
             maxStreams: session.streams,
             mode: session.mode,
-            dryRun: effectiveDryRun(session.dryRun),
+            dryRun: effectiveDryRun(session.dryRun, session.config),
           });
         } else {
           await executeRun({
@@ -125,7 +125,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
             worktree: session.worktree,
             maxConcurrent: session.workers,
             mode: session.mode,
-            dryRun: effectiveDryRun(session.dryRun),
+            dryRun: effectiveDryRun(session.dryRun, session.config),
           });
         }
       } catch (err) {
@@ -240,7 +240,7 @@ async function handleSlashCommand(
       console.log(chalk.dim(`  模式: ${session.parallel ? "并行 Multitask" : "流水线 Boss"}`));
       console.log(chalk.dim(`  界面: ${session.mode}`));
       console.log(chalk.dim(`  workers: ${session.workers} | streams: ${session.streams}`));
-      console.log(chalk.dim(`  dry-run 开关: ${session.dryRun ? "开" : "关"} | 实际: ${effectiveDryRun(session.dryRun) ? "模拟" : "真实 API"}`));
+      console.log(chalk.dim(`  dry-run 开关: ${session.dryRun ? "开" : "关"} | 实际: ${effectiveDryRun(session.dryRun, session.config) ? "模拟" : "Agent 后端"}`));
       console.log(chalk.dim(`  workspace: ${session.workspace}\n`));
       if (session.worktree) console.log(chalk.dim("  Git worktree: 开"));
       if (session.isolateStreams) console.log(chalk.dim("  并行任务独立 worktree: 开"));

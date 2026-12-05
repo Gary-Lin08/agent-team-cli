@@ -123,7 +123,7 @@ async function handleTask(
     ? resolveMultitaskConcurrency(config, opts.workers)
     : parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers");
   const mode: UiMode = opts.tmux ? "tmux" : ((opts.mode as UiMode) ?? config.ui.mode);
-  const dryRun = effectiveDryRun(opts.dryRun ?? false);
+  const dryRun = effectiveDryRun(opts.dryRun, config);
 
   const runWorkspace = routing.workspace ?? workspace;
 
@@ -165,7 +165,7 @@ async function handleTask(
   if (outcome === "failed") process.exitCode = 1;
 }
 
-async function runDoctor(): Promise<void> {
+async function runDoctor(configPath?: string): Promise<void> {
   let ok = true;
   const checks: Array<{ name: string; pass: boolean; detail: string }> = [];
 
@@ -181,7 +181,7 @@ async function runDoctor(): Promise<void> {
   checks.push({
     name: "CURSOR_API_KEY",
     pass: !!apiKey,
-    detail: apiKey ? "已设置" : "未设置（将以 dry-run 运行）",
+    detail: apiKey ? "已设置" : "未设置（Cursor 后端使用 dry-run）",
   });
 
   const tmux = findTmux();
@@ -217,11 +217,13 @@ async function runDoctor(): Promise<void> {
 
   let config;
   try {
-    config = loadConfig();
+    config = loadConfig(configPath);
     checks.push({
       name: "配置文件",
       pass: true,
-      detail: `defaultModel=${config.workers.defaultModel}`,
+      detail: config.runtime.backend === "command"
+        ? `backend=command (${config.runtime.command?.executable})`
+        : `backend=cursor · defaultModel=${config.workers.defaultModel}`,
     });
   } catch (err) {
     ok = false;
@@ -249,7 +251,7 @@ async function runDoctor(): Promise<void> {
     );
   }
 
-  if (apiKey) {
+  if (apiKey && config?.runtime.backend !== "command") {
     try {
       const { Cursor } = await import("@cursor/sdk");
       await Cursor.me({ apiKey });
@@ -343,7 +345,7 @@ function setupProgram(): void {
             worktree: opts.worktree,
             checkpoint: opts.checkpoint,
             resume: opts.resume,
-            dryRun: effectiveDryRun(opts.dryRun),
+            dryRun: effectiveDryRun(opts.dryRun, config),
           });
           if (outcome === "failed") process.exitCode = 1;
         }),
@@ -352,8 +354,9 @@ function setupProgram(): void {
   program
     .command("doctor")
     .description("检查环境")
-    .action(async () => {
-      await runDoctor();
+    .option("--config <path>", "配置文件")
+    .action(async (opts: { config?: string }) => {
+      await runDoctor(opts.config);
     });
 
   const testCmd = program.command("test").description("运行内置测试");

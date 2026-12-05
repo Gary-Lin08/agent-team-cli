@@ -2,7 +2,7 @@ import chalk from "chalk";
 import { render } from "ink";
 import React from "react";
 import type { AppConfig, UiMode } from "../config.js";
-import { getApiKey } from "../config.js";
+import { effectiveDryRun } from "../config.js";
 import { EventBus, type RunOutcome } from "../events/bus.js";
 import { Director } from "../boss/director.js";
 import type { TaskPlan } from "../boss/task-schema.js";
@@ -67,12 +67,13 @@ export interface RunOptions {
 }
 
 export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
-  const { task, config, maxConcurrent, mode, dryRun } = opts;
+  const { task, config, maxConcurrent, mode } = opts;
+  const dryRun = effectiveDryRun(opts.dryRun, config);
   const checkpointPath = opts.resume ? `${resolve(opts.resume)}.next` : opts.checkpoint;
   const plan = opts.plan;
   if (checkpointPath && !plan) throw new Error("检查点需要显式 YAML 工作流");
   const fingerprint = checkpointPath && plan
-    ? checkpointFingerprint(plan, config, dryRun || !getApiKey())
+    ? checkpointFingerprint(plan, config, dryRun)
     : undefined;
   const previous = opts.resume && plan && fingerprint
     ? readCheckpoint(resolve(opts.resume), fingerprint, plan)
@@ -84,7 +85,7 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
   }) : undefined;
   if (checkpoint && !opts.jsonl) console.log(`检查点 ${checkpoint.path}`);
 
-  if (!getApiKey() && !dryRun) {
+  if (dryRun && !opts.dryRun) {
     console.warn(
       chalk.yellow(
         "未设置 CURSOR_API_KEY，将以 dry-run 模式运行。设置 API Key 后可调用真实 Agent。",
@@ -117,7 +118,7 @@ export async function executeRun(opts: RunOptions): Promise<RunOutcome> {
 
   if (opts.jsonl || opts.textOnly || !isInteractiveTTY()) {
     return runHeadless(bus, {
-      mode: "pipeline", workspace, worktree, dryRun: dryRun || !getApiKey(),
+      mode: "pipeline", workspace, worktree, dryRun, backend: config.runtime.backend ?? "cursor",
       checkpoint: checkpoint && { path: checkpoint.path, resumedFrom: checkpoint.resumedFrom },
     }, () => director.run(runOpts), opts.jsonl);
   }
@@ -148,11 +149,12 @@ export interface MultitaskRunOptions {
 }
 
 export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOutcome> {
-  const { goal, config, maxConcurrent, maxStreams, mode, dryRun } =
+  const { goal, config, maxConcurrent, maxStreams, mode } =
     opts;
+  const dryRun = effectiveDryRun(opts.dryRun, config);
   const { workspace, worktree, createStreamWorkspace } = prepareWorkspace(opts);
 
-  if (!getApiKey() && !dryRun) {
+  if (dryRun && !opts.dryRun) {
     console.warn(
       chalk.yellow("未设置 CURSOR_API_KEY，将以 dry-run 模式运行。"),
     );
@@ -187,7 +189,7 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOu
 
   if (opts.jsonl || !isInteractiveTTY()) {
     return runHeadless(bus, {
-      mode: "multitask", workspace, worktree, dryRun: dryRun || !getApiKey(),
+      mode: "multitask", workspace, worktree, dryRun, backend: config.runtime.backend ?? "cursor",
     }, () => coordinator.run(runOpts), opts.jsonl);
   }
 

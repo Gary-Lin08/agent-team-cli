@@ -9,6 +9,21 @@ import { tmpdir } from "node:os";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const cli = join(root, "dist/cli.js");
 
+function fixtureBackendConfig(): string {
+  return JSON.stringify({
+    workers: { maxConcurrent: 2, defaultModel: "fixture" },
+    roles: { enabled: ["architect", "developer", "qa"] },
+    ui: { mode: "ink", refreshMs: 100, logLines: 10 },
+    runtime: {
+      cwd: ".",
+      settingSources: [],
+      backend: "command",
+      command: { executable: process.execPath, args: [join(root, "tests/fixtures/command-agent.mjs")] },
+    },
+    multitask: { maxStreams: 2, defaultParallel: 2, maxRetries: 0 },
+  });
+}
+
 function run(args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync(process.execPath, [cli, ...args], {
     cwd: root,
@@ -38,6 +53,7 @@ function readEvents(output: string) {
     sequence: number;
     mode?: string;
     dryRun?: boolean;
+    backend?: string;
     outcome?: string;
     summary?: string;
     workspace?: string;
@@ -199,6 +215,24 @@ runtime: { cwd: '.', settingSources: [] }
       assert.equal(readFileSync(tracked, "utf8"), "local content");
       assert.equal(git(repo, "status", "--short"), changes);
 
+      const config = join(dir, "backends.json");
+      writeFileSync(config, fixtureBackendConfig());
+      const concurrent = readEvents(run([
+        "multitask", "Run independent coding fixtures", "--workspace", workspace,
+        "--config", config, "--jsonl", "--isolate-streams",
+      ], env));
+      assert.equal(concurrent[0].backend, "command");
+      assert.equal(concurrent[0].dryRun, false);
+      const actual = concurrent.filter((event) => event.type === "stream:workspace");
+      assert.deepEqual(actual.map((event) => event.id).sort(), ["left", "right"]);
+      for (const event of actual) {
+        assert.ok(event.worktree);
+        assert.equal(readFileSync(join(event.worktree.workspace, "worker-edit.txt"), "utf8"), event.id);
+      }
+      assert.equal(existsSync(join(workspace, "worker-edit.txt")), false);
+      assert.equal(git(repo, "status", "--short"), changes);
+      assert.equal(concurrent.at(-1)?.summary?.includes("fixture run summary"), true);
+
       const events = readEvents(run([
         "Analyze the project", "--workspace", workspace, "--isolate-streams",
         "--workers", "2", "--streams", "2", "--dry-run", "--jsonl",
@@ -267,6 +301,43 @@ tasks:
       } finally {
         rmSync(checkpoint, { force: true });
         rmSync(`${checkpoint}.next`, { force: true });
+      }
+    });
+  });
+
+  it("命令后端失败后只重跑未成功任务并恢复前置输出", () => {
+    withYaml(`
+version: 1
+goal: Verify checkpoint outputs through a command worker
+tasks:
+  - { id: produce, role: architect, prompt: Produce the checkpoint fixture output }
+  - { id: verify, role: qa, prompt: Verify the checkpoint context, dependsOn: [produce] }
+`, (path) => {
+      const dir = dirname(path);
+      const checkpoint = join(dir, "session.json");
+      const config = join(dir, "backends.json");
+      const files = [config, checkpoint, `${checkpoint}.next`, join(dir, "attempted.txt")];
+      writeFileSync(config, fixtureBackendConfig());
+      const args = ["workflow", "run", path, "--config", config, "--jsonl"];
+      try {
+        assert.throws(() => run([...args, "--workspace", dir, "--checkpoint", checkpoint]), (err: unknown) => {
+          const failure = err as { status: number; stdout: string };
+          assert.equal(failure.status, 1);
+          const events = readEvents(failure.stdout);
+          assert.equal(events[0].backend, "command");
+          assert.equal(events.at(-1)?.outcome, "failed");
+          assert.match(events.at(-1)?.summary ?? "", /deliberate first attempt failure/);
+          return true;
+        });
+        const state = JSON.parse(readFileSync(checkpoint, "utf8"));
+        assert.deepEqual(state.completed.map((result: { taskId: string }) => result.taskId), ["produce"]);
+
+        const resumed = readEvents(run([...args, "--resume", checkpoint]));
+        assert.deepEqual(resumed.filter((e) => e.type === "panel:status" && e.status === "running").map((e) => e.id), ["verify"]);
+        assert.ok(resumed.some((event) => event.line === "checkpoint predecessor verified"));
+        assert.equal(resumed.at(-1)?.outcome, "succeeded");
+      } finally {
+        for (const file of files) rmSync(file, { force: true });
       }
     });
   });
