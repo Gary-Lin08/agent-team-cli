@@ -18,16 +18,26 @@ Reviewed December 5, 2026. Scope includes terminal and developer-tool workflows 
 
 Serve maintainers who already review changes in Git and want to run the same developer, QA and review process from a terminal or CI. Keep the first run usable locally without an API key. Make the workflow visible before workers start, preserve ownership of the resulting changes, and make failures easy to detect.
 
-At the starting revision, Agent Team provides an automatically planned Boss pipeline, Multitask fan-out, Ink/tmux/text views and a Cursor SDK runtime. Plugins in other hosts are entry points to the same runtime. The separate Web demo uses simulated conversations. Interchangeable providers and a viewer for real CLI runs are roadmap items.
+At the starting revision, Agent Team provided an automatically planned Boss pipeline, Multitask fan-out, Ink/tmux/text views and a Cursor SDK runtime. Plugins in other hosts were entry points to the same runtime. The separate Web demo still uses simulated conversations.
 
 | Priority | Gap in the starting revision | Acceptance criteria |
 | --- | --- | --- |
 | P0 | Model-generated plans are hard to review and repeat. | Validate a project-owned YAML file before execution. Show the dependency structure, reject invalid roles and graphs, and allow the same plan to run in dry-run mode and with real workers. |
 | P0 | Downstream stages can run after a prerequisite returns an error, and a failed worker can leave the CLI successful. | A failed branch blocks its dependents, independent tasks finish, and the CLI returns a failure code. The summary reports task outcomes without relying on model wording. |
 | P0 | Text progress is awkward to consume from scripts. | Stream a documented JSONL format with monotonic sequence numbers, stable task identifiers and a terminal outcome for standard supported runs. Shell redirection provides a portable run artifact. |
-| P1 | Agents can edit the same checkout. | An explicit worktree option protects the caller's working files. Report the checkout path and keep changes available for review. Per-stream isolation and change collection require a separate design. |
-| P1 | Runs lack restart and provider boundaries. | Store task graph and outcomes with a schema version. Validate target commit and configuration at resume. Exercise two provider adapters against the same dry-run and failure contract before calling them interchangeable. |
+| P1 | Agents can edit the same checkout. | Each Multitask stream starts at a common commit in a distinct branch. Publish its checkout and changed paths for review. Preserve staged, unstaged and untracked changes in the original checkout. |
+| P1 | Runs lack restart and provider boundaries. | Keep successful task outputs for YAML workflow continuation. Validate the workflow, backend, workspace and Git history before restoring outputs. Run the same workflow through both supported backend interfaces. |
 | P2 | Teams cannot see which policy, review step or environment caused a delay. | Add time limits, opt-in human gates and durable run exports. Evaluate a real run viewer once the event schema and restart semantics have stabilized. |
+
+## Shipped in the second iteration
+
+| Capability | Implemented behavior | Verification and remaining scope |
+| --- | --- | --- |
+| Parallel worktree isolation | `--isolate-streams` prepares one coordinator checkout and distinct worker branches from a pinned commit. Reports include branch paths and changed files. | A local command fixture edits the same filename from two worker branches while the source checkout retains its original changes. Branch selection and merge conflict resolution happen in Git. |
+| Task-boundary recovery | A versioned YAML workflow checkpoint retains completed outputs and links each continuation to the prior record. Resume verifies the configuration and workspace before retrying unfinished work. | A test injects an external worker failure and confirms only the failed task reruns, with its predecessor's output restored. Mid-task conversational state stays with the Agent backend. |
+| Backend choice | Cursor SDK and a stdin/stdout command backend share the same workflow engine. Planning, workers and summaries use the selected backend. | Tests exercise the command backend with local subprocesses and verify its output and timeout contract. Authenticated provider runs and output quality need separate measurements. |
+
+Conductor documents checkpoint-based continuation with richer workspace lifecycle rules. Agent Orchestrator links isolated sessions to PR and CI status. These capabilities define the next comparison points for durable Git integration, quality gates and run recovery. [Conductor resume reference](https://github.com/microsoft/conductor/blob/main/docs/cli-reference.md) · [Agent Orchestrator documentation](https://docs.orchestrator.inc/)
 
 ## How to measure progress
 
