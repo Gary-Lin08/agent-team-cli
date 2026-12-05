@@ -10,6 +10,8 @@
     "dist",
     "plugin",
     "roles",
+    "examples",
+    "docs/competitive-review.md",
     "agent-team.config.yaml",
     "LICENSE",
     "README.md",

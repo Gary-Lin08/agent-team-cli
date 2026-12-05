@@ -1,6 +1,6 @@
 # Multi-agent coding tools and the Agent Team roadmap
 
-Reviewed December 5, 2026. Scope includes terminal and developer-tool workflows that delegate coding tasks to multiple agents. The comparison uses publicly documented capabilities and repository evidence. It does not rank model quality, market share, price, or time to merge from vendor claims.
+Reviewed December 5, 2026. Scope includes terminal and developer-tool workflows that delegate coding tasks to multiple agents. The comparison uses publicly documented capabilities and repository evidence.
 
 ## What users can expect today
 
@@ -18,7 +18,7 @@ Reviewed December 5, 2026. Scope includes terminal and developer-tool workflows 
 
 Serve maintainers who already review changes in Git and want to run the same developer, QA and review process from a terminal or CI. Keep the first run usable locally without an API key. Make the workflow visible before workers start, preserve ownership of the resulting changes, and make failures easy to detect.
 
-At the starting revision, Agent Team provides an automatically planned Boss pipeline, Multitask fan-out, Ink/tmux/text views and a Cursor SDK runtime. Plugin installation into other hosts provides entry points to the same runtime. It does not provide interchangeable providers. The separate Web demo uses simulated conversations and does not report CLI runs.
+At the starting revision, Agent Team provides an automatically planned Boss pipeline, Multitask fan-out, Ink/tmux/text views and a Cursor SDK runtime. Plugins in other hosts are entry points to the same runtime. The separate Web demo uses simulated conversations. Interchangeable providers and a viewer for real CLI runs are roadmap items.
 
 | Priority | Gap in the starting revision | Acceptance criteria |
 | --- | --- | --- |
