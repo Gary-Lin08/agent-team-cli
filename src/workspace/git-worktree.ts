@@ -11,14 +11,18 @@ export interface IsolatedWorkspace {
   baseCommit: string;
 }
 
+function gitAt(workspace: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", workspace, ...args], {
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).replace(/\r?\n$/, "");
+}
+
 export function worktreeFactory(
   workspace: string,
   worktreesDir = join(homedir(), ".agent-team", "worktrees"),
 ): () => IsolatedWorkspace {
-  const git = (...args: string[]) => execFileSync("git", ["-C", workspace, ...args], {
-    encoding: "utf-8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).replace(/\r?\n$/, "");
+  const git = (...args: string[]) => gitAt(workspace, ...args);
 
   let subdirectory: string;
   let baseCommit: string;
@@ -54,4 +58,10 @@ export function worktreeFactory(
     }
     return { root, workspace: join(root, subdirectory), branch, baseCommit };
   };
+}
+
+export function listWorktreeChanges(worktree: IsolatedWorkspace): string[] {
+  const tracked = gitAt(worktree.root, "diff", "--no-ext-diff", "--name-only", "-z", worktree.baseCommit, "--");
+  const untracked = gitAt(worktree.root, "ls-files", "--others", "--exclude-standard", "-z");
+  return [...new Set(`${tracked}${untracked}`.split("\0").filter(Boolean))].sort();
 }

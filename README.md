@@ -235,7 +235,7 @@ agent-team workflow run examples/review-workflow.yaml --workspace . --worktree -
 
 The CLI reports the checkout path and branch. With `--jsonl`, these appear under `worktree` in `run:start`. Inspect the checkout with `git -C <path> status` or open it in your editor. Worktrees stay available after the run and can be removed with `git worktree remove <path>` once reviewed. They isolate repository edits from the original checkout and share the machine's runtime permissions.
 
-Use `--isolate-streams` for independent parallel edits. It selects Multitask mode and creates one checkout for the coordinator and one for each stream, all based on the same commit. Each stream's path and branch are listed in the final report and in its `stream:workspace` JSONL event. Review the branches and choose which changes to integrate after the run.
+Use `--isolate-streams` for independent parallel edits. It selects Multitask mode and creates one checkout for the coordinator and one for each stream, all based on the same commit. Each stream's path and branch are listed in the final report and in its `stream:workspace` JSONL event. The `stream:changes` event includes changed tracked paths relative to the starting commit and untracked files that Git does not ignore. Review the branches and choose which changes to integrate after the run.
 
 ```sh
 agent-team multitask "Review the parser and tests independently" --isolate-streams --dry-run --jsonl

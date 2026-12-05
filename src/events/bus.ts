@@ -23,6 +23,7 @@ export type BusEvent =
   | { type: "panel:status"; id: string; status: AgentStatus }
   | { type: "panel:append"; id: string; line: string }
   | { type: "stream:workspace"; id: string; worktree: IsolatedWorkspace }
+  | { type: "stream:changes"; id: string; paths: string[] }
   | { type: "progress"; completed: number; total: number }
   | { type: "done"; summary: string; outcome: RunOutcome }
   | { type: "error"; message: string };

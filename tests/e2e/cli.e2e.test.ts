@@ -60,6 +60,7 @@ function readEvents(output: string) {
     id?: string;
     line?: string;
     status?: string;
+    paths?: string[];
     worktree?: { root: string; workspace: string; branch: string; baseCommit: string };
   });
 }
@@ -225,6 +226,9 @@ runtime: { cwd: '.', settingSources: [] }
       assert.equal(concurrent[0].dryRun, false);
       const actual = concurrent.filter((event) => event.type === "stream:workspace");
       assert.deepEqual(actual.map((event) => event.id).sort(), ["left", "right"]);
+      const changesByStream = concurrent.filter((event) => event.type === "stream:changes");
+      assert.deepEqual(changesByStream.map((event) => event.id).sort(), ["left", "right"]);
+      for (const event of changesByStream) assert.deepEqual(event.paths, ["module/worker-edit.txt"]);
       for (const event of actual) {
         assert.ok(event.worktree);
         assert.equal(readFileSync(join(event.worktree.workspace, "worker-edit.txt"), "utf8"), event.id);

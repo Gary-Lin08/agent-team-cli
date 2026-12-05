@@ -8,7 +8,7 @@ import { sleep } from "../lib/sleep.js";
 import { requirePositiveInteger } from "../lib/positive-integer.js";
 import { resolveMultitaskWorkerMode } from "./concurrency.js";
 import type { WorkerTask } from "../boss/task-schema.js";
-import type { IsolatedWorkspace } from "../workspace/git-worktree.js";
+import { listWorktreeChanges, type IsolatedWorkspace } from "../workspace/git-worktree.js";
 import {
   buildDefaultMultitaskPlan,
   COORDINATOR_PANEL_ID,
@@ -28,6 +28,11 @@ export interface MultitaskOptions {
   createStreamWorkspace?: () => IsolatedWorkspace;
 }
 
+interface StreamCheckout {
+  worktree: IsolatedWorkspace;
+  paths?: string[];
+}
+
 export class MultitaskCoordinator {
   private results = new Map<string, StreamResult>();
 
@@ -35,7 +40,7 @@ export class MultitaskCoordinator {
     const { goal, config, workspace, bus } = options;
     const dryRun = effectiveDryRun(options.dryRun, config);
     const results = new Map<string, StreamResult>();
-    const worktrees = new Map<string, IsolatedWorkspace>();
+    const worktrees = new Map<string, StreamCheckout>();
     this.results = results;
     const apiKey = getApiKey();
     const maxConcurrent = requirePositiveInteger(
@@ -146,9 +151,13 @@ export class MultitaskCoordinator {
       failed,
       dryRun,
     );
-    const checkouts = [...worktrees].map(([id, worktree]) =>
-      `- ${id}: ${worktree.workspace} (${worktree.branch})`,
-    );
+    const checkouts = [...worktrees].map(([id, { worktree, paths }]) => {
+      const checkout = `- ${id}: ${worktree.workspace} (${worktree.branch})`;
+      if (!paths) return `${checkout} · 无法读取变更`;
+      const preview = paths.slice(0, 5).map((path) => JSON.stringify(path)).join(", ");
+      const detail = preview ? ` · ${preview}${paths.length > 5 ? ", …" : ""}` : "";
+      return `${checkout} · ${paths.length} 个变更文件${detail}`;
+    });
     const summary = checkouts.length ? `${report}\n\n## Git worktrees\n${checkouts.join("\n")}` : report;
 
     bus.emitEvent({
@@ -232,7 +241,7 @@ export class MultitaskCoordinator {
       dryRun?: boolean;
       maxConcurrent: number;
       results: Map<string, StreamResult>;
-      worktrees: Map<string, IsolatedWorkspace>;
+      worktrees: Map<string, StreamCheckout>;
       createStreamWorkspace?: () => IsolatedWorkspace;
     },
   ): Promise<void> {
@@ -278,7 +287,7 @@ export class MultitaskCoordinator {
       try {
         const worktree = ctx.createStreamWorkspace?.();
         if (worktree) {
-          ctx.worktrees.set(stream.id, worktree);
+          ctx.worktrees.set(stream.id, { worktree });
           ctx.bus.emitEvent({ type: "stream:workspace", id: stream.id, worktree });
           ctx.bus.emitEvent({
             type: "panel:append", id: stream.id, line: `Git worktree ${worktree.workspace}`,
@@ -314,6 +323,16 @@ export class MultitaskCoordinator {
           status: "error" as const,
           output: msg,
         };
+      }
+
+      const checkout = ctx.worktrees.get(stream.id);
+      if (checkout) {
+        try {
+          checkout.paths = listWorktreeChanges(checkout.worktree);
+          ctx.bus.emitEvent({ type: "stream:changes", id: stream.id, paths: checkout.paths });
+        } catch {
+          ctx.bus.emitEvent({ type: "panel:append", id: stream.id, line: "无法读取 Git worktree 变更" });
+        }
       }
 
       if (cooldownMs > 0 && !ctx.dryRun) {
