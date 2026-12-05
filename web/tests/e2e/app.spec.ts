@@ -76,18 +76,15 @@ test.describe('聊天页 /chat', () => {
 test.describe('主题切换', () => {
   test('dark/light 切换并持久化', async ({ page }) => {
     await page.goto('/')
-    const toggle = page.getByLabel(/切换到浅色模式|切换到深色模式/)
-    await toggle.click()
-    const themeAfterToggle = await page.evaluate(() =>
-      document.documentElement.getAttribute('data-theme'),
-    )
-    expect(['light', 'dark']).toContain(themeAfterToggle)
+    const toggle = page.getByRole('button', { name: /切换到浅色模式|切换到深色模式/ })
+    const root = page.locator('html')
+    await expect(root).toHaveAttribute('data-theme', /^(light|dark)$/)
+    const themeAfterToggle = (await root.getAttribute('data-theme')) === 'dark' ? 'light' : 'dark'
 
+    await toggle.click()
+    await expect(root).toHaveAttribute('data-theme', themeAfterToggle)
     await page.reload()
-    const themeAfterReload = await page.evaluate(() =>
-      document.documentElement.getAttribute('data-theme'),
-    )
-    expect(themeAfterReload).toBe(themeAfterToggle)
+    await expect(root).toHaveAttribute('data-theme', themeAfterToggle)
   })
 })
 
