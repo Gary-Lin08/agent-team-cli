@@ -70,14 +70,16 @@ export async function startMcpServer(): Promise<void> {
         goal: z.string().describe("Parallel goal / analysis target"),
         workspace: z.string().optional().describe("Working directory"),
         streams: z.number().int().min(1).optional().describe("Max streams"),
+        isolate_streams: z.boolean().optional().describe("Use a separate Git worktree for each parallel stream"),
         workers: z.number().int().min(1).optional().describe("Max workers"),
         dry_run: z.boolean().optional().describe("Simulate without API calls"),
       },
     },
-    async ({ goal, workspace, streams, workers, dry_run }) => {
+    async ({ goal, workspace, streams, workers, dry_run, isolate_streams }) => {
       const args = ["-p", goal];
       if (workspace) args.push("--workspace", workspace);
       if (streams !== undefined) args.push("--streams", String(streams));
+      if (isolate_streams) args.push("--isolate-streams");
       if (workers !== undefined) args.push("--workers", String(workers));
       if (dry_run) args.push("--dry-run");
       const { stdout, stderr, code } = runCli(args);

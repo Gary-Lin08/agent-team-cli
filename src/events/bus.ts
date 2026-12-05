@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { AnyRoleId, RoleId } from "../config.js";
+import type { IsolatedWorkspace } from "../workspace/git-worktree.js";
 
 export type AgentStatus = "idle" | "running" | "done" | "error" | "waiting" | "blocked";
 export type RunOutcome = "succeeded" | "failed";
@@ -21,6 +22,7 @@ export type BusEvent =
   | { type: "panel:upsert"; panel: PanelState }
   | { type: "panel:status"; id: string; status: AgentStatus }
   | { type: "panel:append"; id: string; line: string }
+  | { type: "stream:workspace"; id: string; worktree: IsolatedWorkspace }
   | { type: "progress"; completed: number; total: number }
   | { type: "done"; summary: string; outcome: RunOutcome }
   | { type: "error"; message: string };

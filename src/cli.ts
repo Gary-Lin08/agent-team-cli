@@ -55,6 +55,7 @@ function sharedOpts(cmd: Command) {
     .option("-p, --parallel", "Multitask 并行模式")
     .option("--workspace <path>", "工作目录")
     .option("--worktree", "在独立 Git worktree 中运行")
+    .option("--isolate-streams", "为每个并行任务创建独立 Git worktree")
     .option("--config <path>", "配置文件")
     .option("--jsonl", "以 JSON Lines 输出运行事件")
     .option("--dry-run", "模拟运行", false);
@@ -69,6 +70,7 @@ async function handleTask(
     parallel?: boolean;
     workspace?: string;
     worktree?: boolean;
+    isolateStreams?: boolean;
     config?: string;
     dryRun?: boolean;
     streams?: string;
@@ -86,7 +88,8 @@ async function handleTask(
     await startRepl({
       config,
       worktree: opts.worktree,
-      parallel: opts.parallel,
+      isolateStreams: opts.isolateStreams,
+      parallel: opts.parallel || opts.isolateStreams,
       workers: opts.workers
         ? parsePositiveInt(opts.workers, config.workers.maxConcurrent, "--workers")
         : undefined,
@@ -114,7 +117,7 @@ async function handleTask(
 
   const config = loadConfig(opts.config);
   const workspace = resolveWorkspace(opts.workspace ?? process.cwd());
-  const routing = routeTask(taskText, opts.parallel ?? false);
+  const routing = routeTask(taskText, Boolean(opts.parallel || opts.isolateStreams));
   const useParallel = routing.useParallel;
   const maxConcurrent = useParallel
     ? resolveMultitaskConcurrency(config, opts.workers)
@@ -143,6 +146,7 @@ async function handleTask(
       dryRun,
       jsonl: opts.jsonl,
       worktree: opts.worktree,
+      isolateStreams: opts.isolateStreams,
     });
     if (outcome === "failed") process.exitCode = 1;
     return;

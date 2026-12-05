@@ -15,6 +15,7 @@ export interface ReplSession {
   mode: UiMode;
   workspace: string;
   worktree: boolean;
+  isolateStreams: boolean;
   config: AppConfig;
 }
 
@@ -54,6 +55,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
     mode: initial?.mode ?? config.ui.mode,
     workspace: initial?.workspace ?? resolveWorkspace(process.cwd()),
     worktree: initial?.worktree ?? false,
+    isolateStreams: initial?.isolateStreams ?? false,
     config,
   };
 
@@ -109,6 +111,7 @@ export async function startRepl(initial?: Partial<ReplSession>): Promise<void> {
             config: session.config,
             workspace: session.workspace,
             worktree: session.worktree,
+            isolateStreams: session.isolateStreams,
             maxConcurrent: session.workers,
             maxStreams: session.streams,
             mode: session.mode,
@@ -240,6 +243,7 @@ async function handleSlashCommand(
       console.log(chalk.dim(`  dry-run 开关: ${session.dryRun ? "开" : "关"} | 实际: ${effectiveDryRun(session.dryRun) ? "模拟" : "真实 API"}`));
       console.log(chalk.dim(`  workspace: ${session.workspace}\n`));
       if (session.worktree) console.log(chalk.dim("  Git worktree: 开"));
+      if (session.isolateStreams) console.log(chalk.dim("  并行任务独立 worktree: 开"));
       return "continue";
 
     case "clear":

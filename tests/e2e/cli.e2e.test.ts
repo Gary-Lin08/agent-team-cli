@@ -41,7 +41,8 @@ function readEvents(output: string) {
     outcome?: string;
     summary?: string;
     workspace?: string;
-    worktree?: { root: string; branch: string; baseCommit: string };
+    id?: string;
+    worktree?: { root: string; workspace: string; branch: string; baseCommit: string };
   });
 }
 
@@ -193,6 +194,28 @@ runtime: { cwd: '.', settingSources: [] }
       assert.equal(git(start.worktree.root, "branch", "--show-current"), start.worktree.branch);
       assert.equal(readFileSync(join(start.workspace, "tracked.txt"), "utf8"), "committed content");
       assert.equal(existsSync(join(start.workspace, "scratch.txt")), false);
+      assert.equal(readFileSync(tracked, "utf8"), "local content");
+      assert.equal(git(repo, "status", "--short"), changes);
+
+      const events = readEvents(run([
+        "Analyze the project", "--workspace", workspace, "--isolate-streams",
+        "--workers", "2", "--streams", "2", "--dry-run", "--jsonl",
+      ], env));
+      const streams = events.filter((event) => event.type === "stream:workspace");
+      assert.equal(streams.length, 2);
+      assert.equal(new Set(streams.map((event) => event.id)).size, 2);
+      const checkouts = [events[0].worktree, ...streams.map((event) => event.worktree)];
+      assert.equal(new Set(checkouts.map((worktree) => worktree?.root)).size, 3);
+      for (const worktree of checkouts) {
+        assert.ok(worktree);
+        assert.equal(worktree.baseCommit, head);
+        assert.equal(git(worktree.root, "branch", "--show-current"), worktree.branch);
+        assert.equal(readFileSync(join(worktree.workspace, "tracked.txt"), "utf8"), "committed content");
+      }
+      assert.ok(checkouts[1] && checkouts[2]);
+      writeFileSync(join(checkouts[1].workspace, "tracked.txt"), "first stream's edit");
+      assert.equal(readFileSync(join(checkouts[2].workspace, "tracked.txt"), "utf8"), "committed content");
+      assert.match(events.at(-1)?.summary ?? "", new RegExp(checkouts[1].branch));
       assert.equal(readFileSync(tracked, "utf8"), "local content");
       assert.equal(git(repo, "status", "--short"), changes);
     } finally {

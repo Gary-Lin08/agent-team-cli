@@ -7,8 +7,10 @@ import { sleep } from "../lib/sleep.js";
 import { requirePositiveInteger } from "../lib/positive-integer.js";
 import { resolveMultitaskWorkerMode } from "./concurrency.js";
 import type { WorkerTask } from "../boss/task-schema.js";
+import type { IsolatedWorkspace } from "../workspace/git-worktree.js";
 import {
   buildDefaultMultitaskPlan,
+  COORDINATOR_PANEL_ID,
   parseMultitaskPlan,
   type MultitaskPlan,
   type StreamResult,
@@ -22,9 +24,8 @@ export interface MultitaskOptions {
   dryRun?: boolean;
   maxConcurrent?: number;
   maxStreams?: number;
+  createStreamWorkspace?: () => IsolatedWorkspace;
 }
-
-const COORDINATOR_PANEL_ID = "multitask-coordinator";
 
 export class MultitaskCoordinator {
   private results = new Map<string, StreamResult>();
@@ -32,6 +33,7 @@ export class MultitaskCoordinator {
   async run(options: MultitaskOptions): Promise<string> {
     const { goal, config, workspace, bus, dryRun } = options;
     const results = new Map<string, StreamResult>();
+    const worktrees = new Map<string, IsolatedWorkspace>();
     this.results = results;
     const apiKey = getApiKey();
     const maxConcurrent = requirePositiveInteger(
@@ -120,6 +122,8 @@ export class MultitaskCoordinator {
       dryRun,
       maxConcurrent,
       results,
+      worktrees,
+      createStreamWorkspace: options.createStreamWorkspace,
     });
 
     bus.emitEvent({ type: "progress", completed: total, total });
@@ -129,7 +133,7 @@ export class MultitaskCoordinator {
     });
 
     const failed = total === 0 || [...results.values()].some((r) => r.status === "error");
-    const summary = await this.summarize(
+    const report = await this.summarize(
       goal,
       plan,
       config,
@@ -140,6 +144,10 @@ export class MultitaskCoordinator {
       failed,
       dryRun,
     );
+    const checkouts = [...worktrees].map(([id, worktree]) =>
+      `- ${id}: ${worktree.workspace} (${worktree.branch})`,
+    );
+    const summary = checkouts.length ? `${report}\n\n## Git worktrees\n${checkouts.join("\n")}` : report;
 
     bus.emitEvent({
       type: "coordinator:status",
@@ -234,6 +242,8 @@ export class MultitaskCoordinator {
       dryRun?: boolean;
       maxConcurrent: number;
       results: Map<string, StreamResult>;
+      worktrees: Map<string, IsolatedWorkspace>;
+      createStreamWorkspace?: () => IsolatedWorkspace;
     },
   ): Promise<void> {
     const { maxConcurrent, config } = ctx;
@@ -276,9 +286,17 @@ export class MultitaskCoordinator {
 
       let result;
       try {
+        const worktree = ctx.createStreamWorkspace?.();
+        if (worktree) {
+          ctx.worktrees.set(stream.id, worktree);
+          ctx.bus.emitEvent({ type: "stream:workspace", id: stream.id, worktree });
+          ctx.bus.emitEvent({
+            type: "panel:append", id: stream.id, line: `Git worktree ${worktree.workspace}`,
+          });
+        }
         result = await runWorkerViaSdk(workerTask, {
           config: ctx.config,
-          workspace: ctx.workspace,
+          workspace: worktree?.workspace ?? ctx.workspace,
           bus: ctx.bus,
           apiKey: ctx.apiKey,
           dryRun: ctx.dryRun,

@@ -238,6 +238,7 @@ export async function runMultitaskTmuxMode(options: {
   dryRun?: boolean;
   maxConcurrent?: number;
   maxStreams?: number;
+  createStreamWorkspace?: import("../multitask/coordinator.js").MultitaskOptions["createStreamWorkspace"];
 }): Promise<string> {
   const { goal, config, workspace, bus, dryRun } = options;
   const sessionId = Date.now().toString(36);
@@ -280,6 +281,7 @@ export async function runMultitaskTmuxMode(options: {
       dryRun,
       maxConcurrent: options.maxConcurrent ?? config.workers.maxConcurrent,
       maxStreams: options.maxStreams,
+      createStreamWorkspace: options.createStreamWorkspace,
     });
   } finally {
     detachBus();

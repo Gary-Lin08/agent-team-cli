@@ -11,10 +11,10 @@ export interface IsolatedWorkspace {
   baseCommit: string;
 }
 
-export function createIsolatedWorkspace(
+export function worktreeFactory(
   workspace: string,
   worktreesDir = join(homedir(), ".agent-team", "worktrees"),
-): IsolatedWorkspace {
+): () => IsolatedWorkspace {
   const git = (...args: string[]) => execFileSync("git", ["-C", workspace, ...args], {
     encoding: "utf-8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -41,15 +41,17 @@ export function createIsolatedWorkspace(
     }
   }
 
-  mkdirSync(worktreesDir, { recursive: true });
-  const id = randomUUID();
-  const branch = `agent-team/${id}`;
-  const root = resolve(worktreesDir, id);
-  try {
-    git("worktree", "add", "-b", branch, root, baseCommit);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`无法创建 Git worktree ${root}\n${message}`);
-  }
-  return { root, workspace: join(root, subdirectory), branch, baseCommit };
+  return () => {
+    mkdirSync(worktreesDir, { recursive: true });
+    const id = randomUUID();
+    const branch = `agent-team/${id}`;
+    const root = resolve(worktreesDir, id);
+    try {
+      git("worktree", "add", "-b", branch, root, baseCommit);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`无法创建 Git worktree ${root}\n${message}`);
+    }
+    return { root, workspace: join(root, subdirectory), branch, baseCommit };
+  };
 }

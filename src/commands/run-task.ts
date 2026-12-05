@@ -13,14 +13,19 @@ import { runTmuxMode, runMultitaskTmuxMode } from "../tmux/launcher.js";
 import { attachTextMode, isInteractiveTTY } from "../ui/text-mode.js";
 import { attachJsonlMode, type RunMetadata } from "../ui/jsonl-mode.js";
 import { formatError } from "../lib/format-error.js";
-import { createIsolatedWorkspace } from "../workspace/git-worktree.js";
+import { worktreeFactory } from "../workspace/git-worktree.js";
 
-function prepareWorkspace(opts: { workspace: string; worktree?: boolean; jsonl?: boolean }) {
-  const worktree = opts.worktree ? createIsolatedWorkspace(opts.workspace) : undefined;
+function prepareWorkspace(opts: { workspace: string; worktree?: boolean; jsonl?: boolean; isolateStreams?: boolean }) {
+  const create = opts.worktree || opts.isolateStreams ? worktreeFactory(opts.workspace) : undefined;
+  const worktree = create?.();
   if (worktree && !opts.jsonl) {
     console.log(`Git worktree ${worktree.root} (${worktree.branch})`);
   }
-  return { workspace: worktree?.workspace ?? opts.workspace, worktree };
+  return {
+    workspace: worktree?.workspace ?? opts.workspace,
+    worktree,
+    createStreamWorkspace: opts.isolateStreams ? create : undefined,
+  };
 }
 
 async function runHeadless(
@@ -119,12 +124,13 @@ export interface MultitaskRunOptions {
   dryRun: boolean;
   jsonl?: boolean;
   worktree?: boolean;
+  isolateStreams?: boolean;
 }
 
 export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOutcome> {
   const { goal, config, maxConcurrent, maxStreams, mode, dryRun } =
     opts;
-  const { workspace, worktree } = prepareWorkspace(opts);
+  const { workspace, worktree, createStreamWorkspace } = prepareWorkspace(opts);
 
   if (!getApiKey() && !dryRun) {
     console.warn(
@@ -150,19 +156,12 @@ export async function executeMultitask(opts: MultitaskRunOptions): Promise<RunOu
     dryRun,
     maxConcurrent,
     maxStreams,
+    createStreamWorkspace,
   };
 
   if (mode === "tmux" && !opts.jsonl) {
-    const summary = await runMultitaskTmuxMode({
-      goal,
-      config,
-      workspace,
-      bus,
-      dryRun,
-      maxConcurrent,
-      maxStreams,
-    });
-    console.log(summary.slice(0, 1000));
+    const summary = await runMultitaskTmuxMode(runOpts);
+    console.log(summary);
     return bus.getOutcome();
   }
 
